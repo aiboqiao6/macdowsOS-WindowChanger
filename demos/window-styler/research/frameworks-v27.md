@@ -12,21 +12,9 @@
 
 最终 Release/Debug 的真实完整原树均为 **1,075** 节点、深度 **20**，错误、限额及重复身份计数均为 0。只读契约为 **27/27**。证据：`out/live-v27/layout-read-Release/`、`paint-fulltree-Release/read-*`、`paint-fulltree-Debug/read-*`。不把超过历史 460 项的宿主自身节点变化强行回滚。
 
-## 原布局候选：仅生成计划
+## 原树只读观察
 
-reader 增加对已核验原 `IGFStackPanel` 的方向和 typed item 顺序读取，与 raw child tree 分开报告。`txgui-left-plan.ps1` **只读取完整 JSON，不连接窗口、不写入原进程**；从原提示意图/命中对应的三按钮、共同父容器、原顶部 Frame 和几何分区识别左侧原容器，不按应用名或业务控件名选择。
-
-本机读到：
-
-- 原标题 Frame 范围 `[232,0,1226,76]`，左侧兄弟区域宽 232 DIP。
-- 左侧原 header 为纵向 StackPanel，宽 200 DIP，margin 左 18、上 23；包含可见内容和原隐藏行。它在原父容器的 raw index 为 1，后面还有两个无关兄弟节点。
-- 给原左侧 header 前预留 84 DIP，需要右边界 302 DIP；候选左侧区宽 `232+84=316` DIP，可容纳原内容。
-- 原顶部内容宽 569 DIP，候选右边界 885 DIP，仍小于现有右侧标题按钮组左边界 1043 DIP。
-- 原右侧按钮容器还有一个无关 Button，不能整体隐藏或删除。
-
-候选方向是在**已有**标题 Frame 中完成左侧区域合并和原 header 迁移，让原横向布局预留 84 DIP，同时保持原 sidebar 正文范围；不是把按钮画到已裁剪父容器外，也不是增加新标题带或整列空白。
-
-`left-plan.json`、`left-plan-Debug.json` 均输出 `candidateFits:true`、`proposalOnly:true`、**`liveReady:false`**。尚需核验原标题 Frame 扩展及祖先裁剪、无关兄弟生命周期、真实按钮迁移后的原命中/原操作路径。对不完整历史输入的规划拒绝见 `planner-negative.log`。几何预算可容纳，不等于真实左侧适配已完成。
+原始记录中，右侧按钮容器还有一个无关 Button，不能整体隐藏。原几何提案没有用于实际接管，相关规划及生成脚本已移除。
 
 ## 自有原容器迁移：Release/Debug 各 21/21
 
@@ -46,12 +34,10 @@ reader 增加对已核验原 `IGFStackPanel` 的方向和 typed item 顺序读�
 
 主程序既有 Release 产物完整回归 x64 **11/11**、x86 **7/7**。三个原用户窗口 HWND/PID、完整几何、最小化状态和 Owner 0 最终核对 **3/3**；无残留测试进程。主 52 项及本轮研究源码格式、PowerShell 语法通过；VS 项目与筛选器各 **141** 个文件项存在、唯一、匹配且没有通配符，证据 `final-state-comparison.json`、`final-test-processes.json`、`vs-items.json`。
 
-下一步是验证不扰动无关兄弟的原顺序恢复接口，或证明必要的原生命周期变动完全可撤销，再尝试已有标题 Frame 的有限布局事务。不会直接将自有迁移成功推广为用户窗口左侧布局成功。
 
 ```powershell
 . .\demos\window-styler\development-tools.ps1
 $cmakeTool = Get-DevelopmentTool cmake
 & $cmakeTool --build demos/window-styler/out/framework-probe-Win32 --config Release --target FrameworkResearchHost TxGuiFixture TxGuiTreeContract
 .\demos\window-styler\research\test-framework-readonly.ps1 -Hwnd 0xYOUR_HWND -Active -OutputDirectory demos/window-styler/out/live-v27/read-current
-.\demos\window-styler\research\txgui-left-plan.ps1 -TreePath demos/window-styler/out/live-v27/read-current/tree.json
 ```

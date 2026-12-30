@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<style>
+body { margin:0 }
+header { display:flex; direction:ltr; height:30px; app-region:drag }
+#back { flex:none; width:44px; app-region:no-drag }
+h1 { flex:1; min-width:0; font:14px/30px sans-serif; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+nav { flex:none; display:flex; margin-left:auto; app-region:no-drag }
+nav > * { width:32px }
+</style>
+<main>
+  <header data-window-titlebar><button id="back" title="Back">Back</button><h1>Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title Long document title </h1><nav>
+    <button id="tool" title="Keep on top"><i></i></button>
+    <button title="Minimize window" id="min"><i></i></button>
+    <button data-action="maximize" id="max"><i></i></button>
+    <button data-action="close" id="close"><i></i></button>
+  </nav></header>
+  <input value="preserve">
+</main>
+<script type="module" src="./commit-renderer.mjs"></script>

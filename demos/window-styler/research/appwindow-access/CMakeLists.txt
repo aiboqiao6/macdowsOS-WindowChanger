@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(AppWindowAccess LANGUAGES CXX)
+add_executable(AppWindowAccess main.cpp)
+target_compile_features(AppWindowAccess PRIVATE cxx_std_20)
+target_compile_options(AppWindowAccess PRIVATE /EHsc /W4)
+target_compile_definitions(AppWindowAccess PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_include_directories(AppWindowAccess SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../out/winui3-sdk")
+target_link_libraries(AppWindowAccess PRIVATE windowsapp user32)

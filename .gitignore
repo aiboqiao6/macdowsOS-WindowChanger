@@ -24,3 +24,8 @@ __pycache__/
 demos/window-styler/images/*
 !demos/window-styler/images/windowchanger-controller-v31.png
 !demos/window-styler/images/README.md
+
+# Visual Studio and local runtime output
+*.log
+*.suo
+/--entry-api-launch/

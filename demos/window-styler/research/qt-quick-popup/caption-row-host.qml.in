@@ -1,0 +1,79 @@
+import QtQuick
+import QtQuick.Window
+
+Window {
+    id: launcherWindow
+    property int windowMode: Qt.FramelessWindowHint | Qt.Window
+    flags: windowMode
+    width: 900
+    height: 320
+    title: "Test"
+    visible: true
+    property bool mirror: false
+    property bool iconCenter: false
+    property bool canClose: true
+    property bool takeover: true
+    property int room: 560
+    property real dpi: 1
+    property rect captionRect
+    property rect captionLogoRect
+    property rect captionButtonRect
+    property string oemIcon: ""
+    property string calls: ""
+    property alias actions: captionButtonRow
+    property alias logo: logoButton
+    property alias label: titleTextRect
+    property alias help: helpButton
+    property alias feedback: feedbackButton
+    property alias brand: oemIconImage
+    property alias editor: editor
+    property alias feedbackUrl: shell.feedbackUrl
+
+    function record(name) { calls += name + "," }
+    function closeButtonClicked() { record("close") }
+    function minButtonClicked() { record("minimize") }
+    function maxButtonClicked() { record("toggle") }
+    component SmallIconButton: Item {
+        id: iconControl
+        property string icon
+        property int iconWidth
+        property int iconHeight
+        property string tooltip
+        property color bgColor
+        property color bgHoverColor
+        property bool colorOverlay
+        property color overlayColor
+        property int cursorShape
+        signal buttonClicked()
+        MouseArea {
+            anchors.fill: parent
+            onClicked: iconControl.buttonClicked()
+        }
+    }
+    QtObject {
+        id: shell
+        property string oemLogo: "brand"
+        property string logoUrl: "test"
+        property string oemLogoUrl: "test"
+        property string helpUrl: "test"
+        property string feedbackUrl: "test"
+    }
+    QtObject {
+        id: cnstyle
+        property var style: ({lightColor:"black", textWhiteColor:"black"})
+    }
+    QtObject { id: athena; function trackNarrator() {} }
+    Item {
+        id: dpiRoot
+        anchors.fill: parent
+        property bool isWindowMaximzied: false
+        LayoutMirroring.enabled: launcherWindow.mirror
+        LayoutMirroring.childrenInherit: true
+        Item {
+            id: roundedPanel
+            anchors.fill: parent
+            // TITLE
+            TextInput { id: editor; anchors.centerIn: parent; text: "Keep this document" }
+        }
+    }
+}

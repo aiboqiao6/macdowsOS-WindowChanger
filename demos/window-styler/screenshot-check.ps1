@@ -41,7 +41,7 @@ public static class CaptureNative {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern uint RegisterWindowMessage(string s);
  [DllImport("user32.dll")]public static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,IntPtr l,uint f,uint t,out UIntPtr r);
  public static long Metric(IntPtr h,int n,int button=0){UIntPtr r;SendMessageTimeout(h,RegisterWindowMessage("Macdows.WindowStyler.Diagnostics.v1"),(IntPtr)n,(IntPtr)button,2,1000,out r);return unchecked((long)r.ToUInt64());}
- public static bool LightCenter(IntPtr h,int kind,int index,out P p){p=new P();string name=kind==16?"Macdows.MfcPaintProbe.Metrics.v1":kind==19?"Macdows.OfficeLease.Metrics.v1":kind==20?"Macdows.TXGuiLeftLease.Metrics.v1":null;if(kind==0||kind==21){p.x=(int)Metric(h,16,index);p.y=(int)Metric(h,17,index);return p.x!=0||p.y!=0;}if(name==null)return false;UIntPtr x,y;uint message=RegisterWindowMessage(name);if(SendMessageTimeout(h,message,(IntPtr)(10+index*2),IntPtr.Zero,2,1000,out x)==IntPtr.Zero||SendMessageTimeout(h,message,(IntPtr)(11+index*2),IntPtr.Zero,2,1000,out y)==IntPtr.Zero)return false;p.x=unchecked((int)x.ToUInt64());p.y=unchecked((int)y.ToUInt64());return p.x!=0||p.y!=0;}
+ public static bool LightCenter(IntPtr h,int index,out P p){p=new P();p.x=(int)Metric(h,16,index);p.y=(int)Metric(h,17,index);return p.x!=0||p.y!=0;}
  public static int NativeCaptionButtons(IntPtr h){var info=new TitleInfo{state=new uint[6],rects=new R[6]};info.size=(uint)Marshal.SizeOf(info);var data=Marshal.AllocHGlobal((int)info.size);try{Marshal.StructureToPtr(info,data,false);UIntPtr result;if(SendMessageTimeout(h,0x33f,IntPtr.Zero,data,2,1000,out result)==IntPtr.Zero)return -1;info=(TitleInfo)Marshal.PtrToStructure(data,typeof(TitleInfo));int count=0;foreach(int i in new[]{2,3,5}){var r=info.rects[i];if((info.state[i]&0x18001)==0&&r.right>r.left&&r.bottom>r.top)count++;}return count;}finally{Marshal.FreeHGlobal(data);}}
  [DllImport("user32.dll",EntryPoint="ShowWindowAsync")]public static extern bool ShowWindow(IntPtr h,int n);
  [DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);
@@ -97,37 +97,24 @@ function Shot([string]$Label){
  $bitmap=[Drawing.Bitmap]::new($w,$h);$g=[Drawing.Graphics]::FromImage($bitmap);$g.CopyFromScreen($x,$y,0,0,$bitmap.Size)
  $bitmap.Save((Join-Path $directory ($Label+'.png')),[Drawing.Imaging.ImageFormat]::Png)
  if($Label -in @('after','stable','maximized','unmaximized','restored')) {
-  $dpi=[CaptureNative]::GetDpiForWindow($target);$colors=@()
-  if($Label -eq 'restored' -and $result.Contains('lightsOffset')){
-   $left=$rect.left+$result.lightsOffset[0];$cy=$rect.top+$result.lightsOffset[1]
-  }elseif($result.inlineKind -gt 0){
-   $origin=[CaptureNative+P]::new();[void][CaptureNative]::ClientToScreen($target,[ref]$origin)
-   $left=$origin.x+[CaptureNative]::Metric($target,7);$top=$origin.y+[CaptureNative]::Metric($target,8);$cy=[int]($top+[CaptureNative]::Metric($target,10)/2)
-  }else{
-   $origin=[CaptureNative+P]::new();[void][CaptureNative]::ClientToScreen($target,[ref]$origin)
-   $left=$origin.x;$cy=[int]($rect.top+([CaptureNative]::Metric($target,4)+[CaptureNative]::Metric($target,5))/2)
-  }
-  if($Label -eq 'unmaximized'){$result.lightsOffset=@(($left-$rect.left),($cy-$rect.top))}
+  # Only sample a point supplied by the current adapter. Never guess a
+  # light position using DPI, a shared offset or a retired paint lease.
+  $colors=@()
   $offsets=@()
   foreach($index in @(0,1,2)){
    $point=[CaptureNative+P]::new()
-   if($Label -eq 'restored' -and $result.Contains('buttonOffsets')){$px=$rect.left+$result.buttonOffsets[$index][0]-$x;$py=$rect.top+$result.buttonOffsets[$index][1]-$y}
-   elseif([CaptureNative]::LightCenter($target,$result.inlineKind,$index,[ref]$point)){$px=$point.x-$x;$py=$point.y-$y}
-   else{$px=$left+[int]((18+$index*20)*$dpi/96)-$x;$py=$cy-$y}
+   if($Label -eq 'restored'){
+    if(-not $result.Contains('buttonOffsets') -or $null -eq $result.buttonOffsets[$index]){$offsets+=,$null;continue}
+    $px=$rect.left+$result.buttonOffsets[$index][0]-$x
+    $py=$rect.top+$result.buttonOffsets[$index][1]-$y
+   }elseif([CaptureNative]::LightCenter($target,$index,[ref]$point)){
+    $px=$point.x-$x
+    $py=$point.y-$y
+   }else{$offsets+=,$null;continue}
    $offsets+=,@(($px+$x-$rect.left),($py+$y-$rect.top))
    if($px -ge 0 -and $px -lt $w -and $py -ge 0 -and $py -lt $h){
-    # Office reports the original command's hit rectangle center. Its glyph is
-    # left-aligned text, so validate actual colored pixels inside a bounded
-    # neighborhood rather than assuming the glyph fills the hit center.
-    $sampled=$false
-    if($result.inlineKind -eq 19 -and $Label -ne 'restored'){
-     $rgb=@('FF5F57','FFBD2E','28C840')[$index];$radius=[int](8*$dpi/96);$matches=0;$sumX=0;$sumY=0
-     for($sy=[Math]::Max(0,$py-$radius);$sy -le [Math]::Min($h-1,$py+$radius);$sy++){for($sx=[Math]::Max(0,$px-$radius);$sx -le [Math]::Min($w-1,$px+$radius);$sx++){
-      $c=$bitmap.GetPixel($sx,$sy);if(('{0:X2}{1:X2}{2:X2}' -f $c.R,$c.G,$c.B) -eq $rgb){$matches++;$sumX+=$sx;$sumY+=$sy}
-     }}
-     if($matches -ge 3){$colors+=$rgb;$sampled=$true;$offsets[$index]=@(([int]($sumX/$matches)+$x-$rect.left),([int]($sumY/$matches)+$y-$rect.top))}
-    }
-    if(-not $sampled){$color=$bitmap.GetPixel($px,$py);$colors+=('{0:X2}{1:X2}{2:X2}' -f $color.R,$color.G,$color.B)}
+    $color=$bitmap.GetPixel($px,$py)
+    $colors+=('{0:X2}{1:X2}{2:X2}' -f $color.R,$color.G,$color.B)
    }
   }
   $result.frames[$Label].buttonCenters=$offsets

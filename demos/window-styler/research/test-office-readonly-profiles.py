@@ -1,5 +1,6 @@
 """Check that read-only discovery never combines partial Office ABI profiles."""
 import copy
+import itertools
 import pathlib
 import runpy
 import unittest
@@ -24,13 +25,13 @@ class OfficeReadOnlyProfiles(unittest.TestCase):
                         select_profile(partial)
 
     def test_mixed_versions(self):
-        old, new = (profile['modules'] for profile in profiles['PROFILES'])
-        for name in old:
-            with self.subTest(swapped=name):
-                mixed = dict(old)
-                mixed[name] = new[name]
-                with self.assertRaises(ValueError):
-                    select_profile(mixed)
+        for a, b in itertools.permutations(profiles['PROFILES'], 2):
+            for name in a['modules']:
+                with self.subTest(original=a['name'], donor=b['name'], swapped=name):
+                    mixed = dict(a['modules'])
+                    mixed[name] = b['modules'][name]
+                    with self.assertRaises(ValueError):
+                        select_profile(mixed)
 
     def test_age_is_part_of_identity(self):
         for profile in profiles['PROFILES']:

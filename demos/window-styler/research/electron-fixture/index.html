@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src file: 'unsafe-inline'; font-src file:; img-src file: data:">
+<link id="framework" rel="stylesheet">
+<style>
+  body { margin:0 }
+  #slot { width:100% }
+  #slot .part.titlebar { position:relative; height:36px }
+  #slot button, #slot input { z-index:2500; -webkit-app-region:no-drag }
+</style>
+<body class="monaco-workbench windows">
+<div id="slot"></div>
+<main><textarea>Document</textarea></main>
+<template id="title"><div class="part titlebar">
+  <div class="titlebar-container has-center">
+    <div class="titlebar-left"><button>Menu</button></div>
+    <div class="titlebar-center"><input aria-label="Search"></div>
+    <div class="titlebar-right">
+      <button>Settings</button>
+      <div class="window-controls-container">
+        <div class="window-icon window-minimize">−</div>
+        <div class="window-icon window-max-restore">□</div>
+        <div class="window-icon window-close">×</div>
+      </div>
+    </div>
+    <div class="titlebar-drag-region"></div>
+  </div>
+</div></template>
+<script type="module" src="./check.mjs"></script>

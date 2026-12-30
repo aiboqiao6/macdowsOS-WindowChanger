@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<style>
+body {margin:0}
+header {display:flex;height:36px;app-region:drag}
+nav {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;flex:1;min-width:0}
+nav.tabs {display:flex}
+button {app-region:no-drag}
+</style>
+<header data-tauri-drag-region><nav><div><button>Menu</button></div><div>Search</div><div><button>Sidebar</button></div></nav></header>
+<script type="module" src="header-check.mjs"></script>

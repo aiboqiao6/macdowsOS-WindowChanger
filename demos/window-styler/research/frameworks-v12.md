@@ -1,17 +1,19 @@
-﻿# v12：Chromium Views 框架入口
+# Chromium Views 原生外框
 
-生产实现见 `../views-inline.cpp`，验证范围见 `../compatibility-v12-2026-11-01.md`。本轮不依赖公开 PDB：当前运行版本的符号请求仍未取得。
+[当前观察工具](test-views-live.ps1)只读安装版的原生窗口命令容器。它使用隔离桌面、新配置目录和本地空白页面，不接管日常窗口。目标版本和结果见[验证记录](../../../VERIFICATION.md)。
 
-通过上游 Chromium 源码、只读反汇编、View metadata 的 X/Y/Width/Height 访问器及实际对象树，交叉验证框架对象字段。模块由 HWNDMessageHandler 虚表所在映像获得，验证 RSDS CodeView 和函数指令，不按模块或应用文件名查找。
+在 demos/window-styler 中构建 InstalledWindowProbe 和 ControllerTestHost 后运行。输出目录必须尚未创建。默认观察标签窗，-App 切换为独立页面窗，-Maximized 请求最大化。
 
-当前 profile：CodeView `8DE675E4-DC25-455F-4C4C-44205044422E` age 1。`View::SetBoundsRect` RVA `0x106fa68`，原布局驱动 `0x1092060`，View OnPaint 虚表槽 `0x328`。框架 View Rect `+0x1c8`、parent `+0x198`、children `+0x1a0`、存活标记 `+0x17c`。这些仅对该身份成立，不能用于另一修订的模块。
+```powershell
+./research/test-views-live.ps1 -BuildDirectory ../../out/title-layout-current-x64 -Browser $browser -OutputDirectory $newDirectory -App -Maximized
+```
 
-按钮按 WM_NCHITTEST 标准语义和共同父容器识别；同组隐藏的最大化/还原替换按钮也接管。顶部内容按几何发现，不使用 BrowserFrameView 或应用按钮类名选择。保存原 View 几何与绘制虚表，绘制进入原 gfx::Canvas 的 cc::PaintCanvas，通过 save / clipRRect / drawColor / restore 绘制三圆点，保留原输入路径。
+报告目录含 desktop.log、caps 下的 UIA 记录、summary.json 和独立的 profile。保留配置便于排查，不要将它发布进运行包。完整遍历仅表示在预算内读完了允许的分支。无法识别的角色记为 unknown，不能用位置补齐。按钮是否有面积、可聚焦、已启用和提供 Invoke 分别记录。脚本不会实际执行这些操作。
 
-只有在完整原布局之外变换几何才安全。早期只 Hook SetBoundsRect 的方案会污染宿主的下一步布局计算，最大化后标签消失，撤销时也可能保存已变换的按钮位置。正式后端在最外层布局入口先恢复几何，记录原请求，退出后统一变换；撤销后运行原框架布局。早期失败截图仍在 out/live-v12 中，不作验证通过证据。
+加 `-StatePair` 只在隔离桌面新建的唯一浏览器窗口上切换一次最大化并回到初始状态。每次都沿同一个窗口的标题分支读取按钮角色、UIA 运行时标识和可用能力。使用 `-App` 选择独立页面窗，`-Maximized` 指定从最大化开始。单独运行 `./research/read-views-pair.ps1 -Directory $newDirectory -Browser $browser` 可复核已有记录，传入与首次采集一致的窗口选项即可。面积与当前角色的差异单列，不推断能否调用命令。
 
-线程内对象表和实例虚表按生命周期监控。绘制回调发现原 View 离开原树时调用原 OnPaint；撤销时若 View 已移到另一个 Widget，仅恢复绘制虚表，保持新父级几何。回调可能仍在框架栈中，退休条目与 DLL 保留到目标 GUI 线程/进程退出，不强制卸载。
+[探针](views-probe/probe.cpp)只沿 BrowserRootView、NonClientView、BrowserFrameViewWin 和 BrowserCaptionButtonContainer 检查 WindowsCaptionButton。不会进入页面或将标签关闭键纳入窗口命令。标题图标和文字只做同级计数。UIA 数据不能证明宿主开放可写布局，不能用来给灯组定位。
 
-`views-read.py` 为只读研究工具。`views-probe/`、`test-views-live.ps1` 是早期实验，存在已记录的布局反馈与重复线程 Hook 问题，仅保留研究来源；请使用正式后端和 `test-views-inline.ps1` 复验。
+## 历史实验
 
-引导研究：外部 SetWindowsHookEx 在新 HWND、新模块名及不同磁盘目录下也出现 126；同进程短期注册探针成功。正式实现采用目标内注册再同步发送原附加消息，工作线程不修改控件树。hook-registration.cpp 仅注册/撤销转发 Hook，未改窗口样式或几何；结果在 out/live-v12/internal-hook-probe.json。源码来源路径复用按完整文件内容核验；这项防御本身不能解决已复现的 126。
+[旧版记录](../compatibility-v12-2026-11-01.md)中的位置改写和绘制替换已移除。过去曾出现最大化后标签消失、撤销保留错误位置和重复挂钩的问题。旧实验截图和线程注册记录只保留作问题线索。当前研究构建只生成 ViewsCaptionProbe，不再构建旧挂钩 DLL。

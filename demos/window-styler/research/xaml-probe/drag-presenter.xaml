@@ -1,0 +1,16 @@
+<Grid VerticalAlignment="Top" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="Auto"/>
+    <ColumnDefinition Width="*"/>
+    <ColumnDefinition Width="Auto"/>
+  </Grid.ColumnDefinitions>
+  <ContentPresenter/>
+  <Border Grid.Column="1" MinWidth="32" Background="Transparent"/>
+  <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button x:Name="MinimizeButton" Height="40" AutomationProperties.Name="MinimizeButton"/>
+    <Button x:Name="MaximizeButton" Height="40" AutomationProperties.Name="MaximizeButton"/>
+    <Button x:Name="CloseButton" Height="40" AutomationProperties.Name="CloseButton"/>
+  </StackPanel>
+  <Border Grid.Column="1" Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom"/>
+</Grid>

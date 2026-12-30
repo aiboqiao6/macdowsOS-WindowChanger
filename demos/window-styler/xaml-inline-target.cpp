@@ -103,12 +103,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
         auto style = WS_OVERLAPPEDWINDOW;
         if (wcsstr(args, L"--no-system-menu"))
             style &= ~(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        const wchar_t *caption =
-            app.nativeCaption ? L"Native caption / XAML client content"
-            : hybrid ? L"XAML / native caption hybrid row" : L"XAML Islands / ordinary semantic title row";
+        const wchar_t *caption = app.nativeCaption ? L"Native caption / XAML client content"
+                                 : hybrid          ? L"XAML / native caption hybrid row"
+                                                   : L"XAML Islands / ordinary semantic title row";
         auto exStyle = wcsstr(args, L"--no-redirection") ? WS_EX_NOREDIRECTIONBITMAP : 0;
-        HWND window = CreateWindowExW(exStyle, cls.lpszClassName, caption, style, 180, 180, 1230, 750, nullptr,
-                                      nullptr, instance, &app);
+        HWND window = CreateWindowExW(exStyle, cls.lpszClassName, caption, style, 180, 180, 1230, 750, nullptr, nullptr,
+                                      instance, &app);
         if (!window)
             return 2;
         app.source = x::Hosting::DesktopWindowXamlSource();

@@ -3,9 +3,7 @@
 #include <filesystem>
 namespace styler {
 namespace {
-bool Architecture(HWND window, USHORT &own, USHORT &target) {
-    DWORD pid{};
-    WindowThreadProcessId(window, &pid);
+bool Architecture(DWORD pid, USHORT &own, USHORT &target) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process)
         return false;
@@ -14,17 +12,8 @@ bool Architecture(HWND window, USHORT &own, USHORT &target) {
     CloseHandle(process);
     return ok;
 }
-} // namespace
-bool DifferentArchitecture(HWND window) {
-    USHORT own{}, target{};
-    return Architecture(window, own, target) && own != target;
-}
-std::wstring PeerExecutable(HWND window, const std::wstring &executable) {
-    USHORT own{}, target{};
-    if (!Architecture(window, own, target) || own == target)
-        return {};
+std::wstring FindPeerExecutable(bool x86, const std::wstring &executable) {
     auto root = std::filesystem::path(ExecutableDirectory());
-    bool x86 = target == IMAGE_FILE_MACHINE_I386;
     auto file = root / (x86 ? L"x86" : L"x64") / executable;
     if (!std::filesystem::exists(file))
         file = root.parent_path() / executable;
@@ -32,5 +21,32 @@ std::wstring PeerExecutable(HWND window, const std::wstring &executable) {
     if (!GetBinaryTypeW(file.c_str(), &type) || type != DWORD(x86 ? SCS_32BIT_BINARY : SCS_64BIT_BINARY))
         return {};
     return file.wstring();
+}
+} // namespace
+std::wstring SiblingX86OrX64Executable(const std::wstring &executable) {
+    USHORT own{}, native{};
+    if (!IsWow64Process2(GetCurrentProcess(), &own, &native) || native != IMAGE_FILE_MACHINE_AMD64)
+        return {};
+    return FindPeerExecutable(own == IMAGE_FILE_MACHINE_UNKNOWN, executable);
+}
+bool DifferentArchitecture(HWND window) {
+    DWORD pid{};
+    WindowThreadProcessId(window, &pid);
+    return DifferentArchitecture(pid);
+}
+bool DifferentArchitecture(DWORD pid) {
+    USHORT own{}, target{};
+    return Architecture(pid, own, target) && own != target;
+}
+std::wstring PeerExecutable(HWND window, const std::wstring &executable) {
+    DWORD pid{};
+    WindowThreadProcessId(window, &pid);
+    return PeerExecutable(pid, executable);
+}
+std::wstring PeerExecutable(DWORD pid, const std::wstring &executable) {
+    USHORT own{}, target{};
+    if (!Architecture(pid, own, target) || own == target)
+        return {};
+    return FindPeerExecutable(target == IMAGE_FILE_MACHINE_I386, executable);
 }
 } // namespace styler

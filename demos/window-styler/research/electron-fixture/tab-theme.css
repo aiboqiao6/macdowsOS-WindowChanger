@@ -1,0 +1,2 @@
+/* A same-size theme change with no edits to the title DOM. */
+.tab-page-header { flex-direction:row-reverse }

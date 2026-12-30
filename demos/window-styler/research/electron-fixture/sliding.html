@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src file: 'unsafe-inline'">
+<link rel="stylesheet">
+<style>html,body{margin:0;height:100%}.video-wrap{position:fixed;inset:0;background:black}</style>
+<div class="video-look video-look-Show">
+  <div role="dialog" class="video-wrap">
+    <div class="video-header-box">
+      <div class="video-header">
+        <div class="video-title">Test title</div>
+        <div class="video-close">
+          <div class="video-vip-btn">Subscription</div>
+          <span><div class="video-icon-box" id="shortcuts">?</div></span>
+          <div class="video-icon-box" id="pin">Pin</div>
+          <div class="video-icon-box video-icon-border"></div>
+          <span><div class="video-icon-box" id="min">_</div></span>
+          <span><div class="video-icon-box" id="max">+</div></span>
+          <div class="video-icon-box" id="close">x</div>
+        </div>
+      </div>
+    </div>
+    <div class="video-page"></div>
+  </div>
+</div>
+<script type="module" src="sliding-check.mjs"></script>

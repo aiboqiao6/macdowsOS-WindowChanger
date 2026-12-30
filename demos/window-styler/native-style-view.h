@@ -12,7 +12,6 @@
 #include "pe-imports.h"
 
 namespace styler::style_view {
-inline constexpr wchar_t StyleProperty[] = L"Macdows.WindowStyler.NetUI.SystemMenu.v1";
 // Optional extended mask for frameworks that let DWM draw minimize/maximize
 // independently of WS_SYSMENU. The stored value is the requested box bits + 1.
 inline constexpr wchar_t CaptionBoxesProperty[] = L"Macdows.WindowStyler.NetUI.CaptionBoxes.v1";
@@ -33,12 +32,15 @@ inline LONG_PTR CaptionBoxesValue(LONG_PTR value, HANDLE boxes) {
     return value;
 }
 inline LONG_PTR Style(HWND w, int n, LONG_PTR value) {
-    auto requested = GetPropW(w, StyleProperty);
-    if (n == GWL_STYLE) {
-        if (requested)
-            value = MenuValue(value, requested);
-        value = CaptionBoxesValue(value, GetPropW(w, CaptionBoxesProperty));
-    }
+    if (n != GWL_STYLE)
+        return value;
+    // A zero parent/user-data/style value can be a successful native read.
+    // GetPropW must not turn it into an apparent failure in USER32/UxTheme.
+    const auto error = GetLastError();
+    if (auto requested = GetPropW(w, StyleProperty))
+        value = MenuValue(value, requested);
+    value = CaptionBoxesValue(value, GetPropW(w, CaptionBoxesProperty));
+    SetLastError(error);
     return value;
 }
 // The host owns its style, including changes made while a lease is active.
@@ -114,8 +116,16 @@ inline BOOL WINAPI Info(HWND w, PWINDOWINFO i) {
         i->dwStyle = DWORD(Style(w, GWL_STYLE, i->dwStyle));
     return ok;
 }
+// Property lookups and posted tracking messages must preserve the native API error.
+struct ForwardedLastError {
+    DWORD value = GetLastError();
+    ~ForwardedLastError() {
+        SetLastError(value);
+    }
+};
 inline HRESULT WINAPI Dwm(HWND w, DWORD n, PVOID value, DWORD size) {
     auto hr = DwmGetWindowAttribute(w, n, value, size);
+    const ForwardedLastError error;
     BOOL dark{};
     if (n == DWMWA_USE_IMMERSIVE_DARK_MODE && value && size >= sizeof(dark) && TrackedCaptionDarkMode(w, dark)) {
         memcpy(value, &dark, sizeof(dark));
@@ -149,6 +159,7 @@ inline HRESULT WINAPI Dwm(HWND w, DWORD n, PVOID value, DWORD size) {
 }
 inline HRESULT WINAPI SetDwm(HWND w, DWORD n, LPCVOID value, DWORD size) {
     auto hr = DwmSetWindowAttribute(w, n, value, size);
+    const ForwardedLastError error;
     if (SUCCEEDED(hr) && value && size == sizeof(COLORREF) && CaptionColorIndex(n) >= 0 &&
         GetPropW(w, CaptionColorOwner)) {
         COLORREF color{};
@@ -157,11 +168,15 @@ inline HRESULT WINAPI SetDwm(HWND w, DWORD n, LPCVOID value, DWORD size) {
             return E_OUTOFMEMORY;
         PostMessageW(w, CaptionColorMessage(), n, 0);
     }
-    if (SUCCEEDED(hr) && n == DWMWA_USE_IMMERSIVE_DARK_MODE && value && size == sizeof(BOOL) &&
-        GetPropW(w, CaptionColorOwner)) {
-        BOOL dark{};
-        memcpy(&dark, value, sizeof(dark));
-        if (!SetPropW(w, CaptionDarkModeProperty, reinterpret_cast<HANDLE>(ULONG_PTR(dark ? 2 : 1))))
+    const auto preference = ApplicationDwmPreferenceProperty(n);
+    if (SUCCEEDED(hr) && preference && value && size == sizeof(DWORD) && GetPropW(w, CaptionColorOwner)) {
+        DWORD requested{};
+        memcpy(&requested, value, sizeof(requested));
+        if (n == DWMWA_USE_IMMERSIVE_DARK_MODE)
+            requested = requested != 0;
+        // The documented values of these attributes are small enum or BOOL
+        // values. Reserve zero for "no application write" on both architectures.
+        if (!SetPropW(w, preference, reinterpret_cast<HANDLE>(ULONG_PTR(requested) + 1)))
             return E_OUTOFMEMORY;
         PostMessageW(w, CaptionColorMessage(), n, 0);
     }
@@ -179,6 +194,19 @@ struct Slot {
 };
 inline std::mutex mutex;
 inline unsigned users{};
+using ReadLeaseService = BOOL(WINAPI *)(BOOL acquire);
+using BindReadLeaseService = BOOL(WINAPI *)(ReadLeaseService service);
+inline ReadLeaseService readLeaseService{};
+
+// Standalone adapter hosts may use their local manager. When loaded by the
+// hook, share its reference count and import slots across caption backends.
+inline BOOL BindReadLeases(ReadLeaseService service) {
+    std::scoped_lock lock(mutex);
+    if (!service || users || (readLeaseService && readLeaseService != service))
+        return FALSE;
+    readLeaseService = service;
+    return TRUE;
+}
 inline std::vector<Slot> slots;
 inline std::vector<HMODULE> modules;
 inline std::array<Entry, 7> Entries() {
@@ -208,6 +236,8 @@ inline void Restore() {
 }
 inline bool AcquireReads() {
     std::scoped_lock lock(mutex);
+    if (readLeaseService)
+        return readLeaseService(TRUE) != FALSE;
     if (users) {
         ++users;
         return true;
@@ -268,7 +298,9 @@ inline bool AcquireReads() {
 }
 inline void ReleaseReads() {
     std::scoped_lock lock(mutex);
-    if (users && !--users)
+    if (readLeaseService)
+        readLeaseService(FALSE);
+    else if (users && !--users)
         Restore();
 }
 } // namespace styler::style_view

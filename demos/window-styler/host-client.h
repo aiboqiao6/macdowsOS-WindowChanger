@@ -3,7 +3,6 @@
 #include <memory>
 
 namespace styler {
-inline constexpr wchar_t HostClass[] = L"Macdows.WindowStyler.VisualHost.v2";
 inline UINT HostMessage() {
     static UINT id = RegisterWindowMessageW(L"Macdows.WindowStyler.Host.v2");
     return id;
@@ -14,9 +13,16 @@ enum class HostCommand : UINT {
     RestoreAll,
     Count,
     Stop,
-    Query
+    Query,
+    StopStartup
 };
-inline constexpr wchar_t HostParentProperty[] = L"Macdows.WindowStyler.Host.Parent.v2";
+enum class HostApplyReply : LRESULT {
+    Failed = 0,
+    Attached = 1,
+    AppearanceIncomplete = 2,
+    LayoutDeclined = 3,
+    WaitingForShow = 4
+};
 // The hidden helper owns all originals; it restores them if this process dies.
 class GuardedSession {
   public:
@@ -24,8 +30,12 @@ class GuardedSession {
     ~GuardedSession();
     GuardedSession(const GuardedSession &) = delete;
     GuardedSession &operator=(const GuardedSession &) = delete;
-    Result Apply(HWND window);
+    Result Apply(HWND window, UINT_PTR appearance = DefaultAppearance, AttachTiming timing = AttachTiming::Visible);
     Result Restore(HWND window);
+    DWORD StartStartupWatch(DWORD pid, const std::wstring &rules);
+    void StopStartup();
+    // True only for HWND-level preparation evidence from the matching live host.
+    bool CoversStartup(HWND window) const;
     Result RestoreAll();
     bool Owns(HWND window) const;
     size_t Count() const;
@@ -34,12 +44,14 @@ class GuardedSession {
     }
 
   private:
-    LRESULT Request(HostCommand command, HWND target = nullptr) const;
+    LRESULT Request(HostCommand command, HWND target = nullptr, UINT_PTR appearance = 0) const;
     HWND controller_{}, host_{};
     HANDLE process_{};
     DWORD processId_{};
     bool direct_{};
     bool remote_{};
+    bool startupReady_{};
+    DWORD startupTarget_{};
     std::unique_ptr<GuardedSession> peer_;
 };
 } // namespace styler

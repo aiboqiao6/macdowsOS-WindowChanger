@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<style>
+  body { margin:0 }
+  header { display:flex; height:36px; app-region:drag }
+  nav { display:grid; grid-template-columns:auto 1fr auto; min-width:0; flex:1; align-items:center }
+  button { app-region:no-drag }
+</style>
+<header><nav><button>Menu</button><span>Document</span><button>Tools</button></nav></header>
+<script type="module" src="open-child.mjs"></script>

@@ -1,7 +1,7 @@
 #include "../../adapter-api.h"
 #include "../../pe-identity.h"
 #include "txgui-events.h"
-#include "txgui-caption.h"
+#include "txgui-gf-api.h"
 #include "txgui-tree-budget.h"
 #include <oleauto.h>
 #include <oleacc.h>
@@ -16,8 +16,8 @@
 #ifdef TXGUI_PAINT_OBSERVATION
 #include "txgui-paint-observer.h"
 #endif
-#if defined(TXGUI_ACTION_EXPERIMENT) || defined(TXGUI_PAINT_OBSERVATION) || defined(TXGUI_D2D_DRAWING) ||              \
-    defined(TXGUI_ORDER_EXPERIMENT) || defined(TXGUI_TITLE_EXPERIMENT) || defined(TXGUI_LEFT_EXPERIMENT)
+#if defined(TXGUI_ACTION_EXPERIMENT) || defined(TXGUI_PAINT_OBSERVATION) || \
+    defined(TXGUI_ORDER_EXPERIMENT) || defined(TXGUI_TITLE_EXPERIMENT)
 #define TXGUI_CAPTION_DISCOVERY
 #endif
 
@@ -27,7 +27,6 @@ thread_local std::ofstream output;
 thread_local txtree::Budget treeBudget;
 using FrameCount = HRESULT(__cdecl *)(IUnknown *, unsigned *);
 using FrameAt = HRESULT(__cdecl *)(IUnknown *, int, IUnknown **);
-thread_local BYTE *gfImage{};
 #ifdef TXGUI_CAPTION_DISCOVERY
 struct CaptionGroup {
     HWND window{};
@@ -80,22 +79,6 @@ std::string Guid(REFGUID value) {
     StringFromGUID2(value, text, 40);
     return Utf8(text, static_cast<int>(wcslen(text)));
 }
-bool Readable(const void *address, size_t length) {
-    MEMORY_BASIC_INFORMATION info{};
-    auto begin = reinterpret_cast<uintptr_t>(address);
-    return address && VirtualQuery(address, &info, sizeof(info)) && info.State == MEM_COMMIT &&
-           !(info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && begin + length >= begin &&
-           begin + length <= reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
-}
-template <class Function> Function Slot(IUnknown *object, size_t slot) {
-    if (!Readable(object, sizeof(void *)))
-        return nullptr;
-    auto table = *reinterpret_cast<void ***>(object);
-    if (!Readable(table, (slot + 1) * sizeof(void *)))
-        return nullptr;
-    return reinterpret_cast<Function>(table[slot]);
-}
-
 void TypeInfo(ITypeInfo *info, unsigned depth) {
     if (depth > 8)
         return;
@@ -159,7 +142,23 @@ void TypeInfo(ITypeInfo *info, unsigned depth) {
     output << "]}";
 }
 
-void Tree(IUnknown *frame, FrameCount countFrames, FrameAt frameAt, unsigned depth, IUnknown *parent = nullptr) {
+txcaption::Intent ButtonIntent(IUnknown *button, bool sample) {
+    auto getter = VerifiedHint(button);
+    bool known = getter != nullptr;
+    if (sample) output << ",\"tooltipProfileVerified\":" << (known ? "true" : "false");
+    if (!known) return txcaption::Intent::Unknown;
+    BSTR value{};
+    auto hr = getter(button, &value);
+    auto intent = hr == S_OK ? txcaption::Hint(value, SysStringLen(value)) : txcaption::Intent::Unknown;
+    if (sample)
+        output << ",\"tooltipHresult\":" << static_cast<unsigned long>(hr) << ",\"toolTip\":" << Text(value)
+               << ",\"tooltipIntent\":\"" << txcaption::Name(intent) << '"';
+    SysFreeString(value);
+    return intent;
+}
+
+void Tree(IUnknown *frame, FrameCount countFrames, FrameAt frameAt, unsigned depth, IUnknown *root,
+          IUnknown *parent = nullptr) {
     if (!treeBudget.Enter(reinterpret_cast<uintptr_t>(frame), depth)) {
         output << "null";
         return;
@@ -180,8 +179,15 @@ void Tree(IUnknown *frame, FrameCount countFrames, FrameAt frameAt, unsigned dep
         paintParents[reinterpret_cast<uintptr_t>(identity.Get())] = canonical;
     }
 #endif
+    auto intent = txcaption::Intent::Unknown;
     if (type && !wcscmp(type, L"IGFButton")) {
-#ifdef TXGUI_CAPTION_DISCOVERY
+#ifndef TXGUI_CAPTION_DISCOVERY
+        // Report only recognized window roles, never arbitrary control text.
+        // This evidence cannot add a command to the live action group.
+        intent = ButtonIntent(frame, false);
+        if (intent != txcaption::Intent::Unknown)
+            output << ",\"declaredCaptionIntent\":\"" << txcaption::Name(intent) << '"';
+#else
         if (parent) {
             ComPtr<IUnknown> canonical;
             parent->QueryInterface(IID_PPV_ARGS(&canonical));
@@ -225,9 +231,18 @@ void Tree(IUnknown *frame, FrameCount countFrames, FrameAt frameAt, unsigned dep
          {std::pair{"rect", 0x1e0u}, {"screenRect", 0x254u}, {"padding", 0x210u}, {"margin", 0x208u}}) {
         auto getter = Slot<ReadRect>(frame, property.second / sizeof(void *));
         RECT rect{};
-        if (getter && SUCCEEDED(getter(frame, &rect)))
+        if (getter && SUCCEEDED(getter(frame, &rect))) {
             output << ",\"" << property.first << "\":[" << rect.left << ',' << rect.top << ',' << rect.right << ','
                    << rect.bottom << ']';
+            // Observation only. GF may route all three controls to a covering sibling.
+            if (property.second == 0x254u && intent != txcaption::Intent::Unknown && !IsRectEmpty(&rect)) {
+                POINT center{rect.left + (rect.right - rect.left) / 2, rect.top + (rect.bottom - rect.top) / 2};
+                ComPtr<IUnknown> target, actual;
+                auto hit = VerifiedHit();
+                if (hit && hit(root, &center, &target) == S_OK && target && SUCCEEDED(target.As(&actual)) && actual)
+                    output << ",\"captionHitIdentity\":" << reinterpret_cast<uintptr_t>(actual.Get());
+            }
+        }
     }
     using ReadBool = HRESULT(STDMETHODCALLTYPE *)(IUnknown *, BOOL *);
     for (const auto &property : {std::pair{"hidden", 0x158u}, {"visible", 0x160u}, {"enabled", 0x168u}}) {
@@ -334,7 +349,7 @@ void Tree(IUnknown *frame, FrameCount countFrames, FrameAt frameAt, unsigned dep
             if (!first)
                 output << ',';
             first = false;
-            Tree(child.Get(), countFrames, frameAt, depth + 1, frame);
+            Tree(child.Get(), countFrames, frameAt, depth + 1, root, frame);
         }
     output << "]}";
 }
@@ -343,13 +358,11 @@ void CaptionHits(HWND window, IUnknown *root) {
     // TopFrameInfoFromPoint's verified implementation calls this read-only
     // screen-point helper before formatting its private tagFrameInfo structure.
     // Use the returned real frame interface, never guess that private struct.
-    constexpr BYTE entry[]{0x55, 0x8b, 0xec, 0x5d, 0xe9, 0x57, 0x29, 0x00, 0x00};
-    bool profile = !memcmp(gfImage + 0x66e20, entry, sizeof(entry));
+    auto hit = VerifiedHit();
+    bool profile = hit != nullptr;
     output << ",\"captionHitProfileVerified\":" << (profile ? "true" : "false") << ",\"captionHitSamples\":[";
     RECT client{};
     if (profile && !IsIconic(window) && GetClientRect(window, &client) && client.right > 0) {
-        using Hit = HRESULT(__cdecl *)(IUnknown *, const POINT *, IUnknown **);
-        auto hit = reinterpret_cast<Hit>(gfImage + 0x66e20);
         bool first = true;
         auto dpi = GetDpiForWindow(window);
         for (int y : {12, 28, 44})
@@ -372,32 +385,17 @@ void CaptionHits(HWND window, IUnknown *root) {
                     output << ",\"identity\":" << reinterpret_cast<uintptr_t>(identity.Get())
                            << ",\"frameworkType\":" << StaticText(type);
                     if (y == 12 && type && !wcscmp(type, L"IGFButton")) {
-                        using Getter = HRESULT(STDMETHODCALLTYPE *)(IUnknown *, BSTR *);
-                        auto getter = Slot<Getter>(found.Get(), 0x1bc / 4);
-                        bool known =
-                            *reinterpret_cast<BYTE ***>(found.Get()) == reinterpret_cast<BYTE **>(gfImage + 0x1f4c00) &&
-                            getter == reinterpret_cast<Getter>(gfImage + 0x3690);
-                        output << ",\"tooltipProfileVerified\":" << (known ? "true" : "false");
-                        if (known) {
-                            BSTR value{};
-                            auto hr = getter(found.Get(), &value);
-                            output << ",\"tooltipHresult\":" << static_cast<unsigned long>(hr)
-                                   << ",\"toolTip\":" << Text(value);
-                            auto intent =
-                                hr == S_OK ? txcaption::Hint(value, SysStringLen(value)) : txcaption::Intent::Unknown;
-                            output << ",\"tooltipIntent\":\"" << txcaption::Name(intent) << '"';
+                        [[maybe_unused]] auto intent = ButtonIntent(found.Get(), true);
 #ifdef TXGUI_CAPTION_DISCOVERY
-                            if (intent != txcaption::Intent::Unknown) {
-                                auto index = static_cast<unsigned>(intent);
-                                auto &selected = captionGroup.buttons[index];
-                                if (selected && selected.Get() != identity.Get())
-                                    captionGroup.ambiguous = true;
-                                else
-                                    selected = identity;
-                            }
-#endif
-                            SysFreeString(value);
+                        if (intent != txcaption::Intent::Unknown) {
+                            auto index = static_cast<unsigned>(intent);
+                            auto &selected = captionGroup.buttons[index];
+                            if (selected && selected.Get() != identity.Get())
+                                captionGroup.ambiguous = true;
+                            else
+                                selected = identity;
                         }
+#endif
                     }
                 }
                 output << '}';
@@ -419,41 +417,10 @@ void CaptionHits(HWND window, IUnknown *root) {
 }
 
 HRESULT Inspect(HWND window) {
-    auto gf = GetModuleHandleW(L"GF.dll");
-    constexpr GUID identity{0xd262c6b9, 0x151b, 0x4748, {0x85, 0xa4, 0xaf, 0x86, 0x94, 0x3c, 0xfc, 0x63}};
-    if (!styler::MatchesPdb(gf, identity, 24))
-        return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-    gfImage = reinterpret_cast<BYTE *>(gf);
-    auto common = GetModuleHandleW(L"Common.dll");
-    auto getCore = reinterpret_cast<BOOL(__cdecl *)(IUnknown **)>(
-        common ? GetProcAddress(common, "?GetPlatformCore@Core@Util@@YAHPAPAUITXCore@@@Z") : nullptr);
-    // The exact verified GF export calls this same import, then Core slot 8,
-    // then the returned window service's slot 9. Check every HRESULT/null here;
-    // unlike GFSpy's wrapper, a missing service must not be dereferenced.
-    if (!getCore ||
-        *reinterpret_cast<void **>(reinterpret_cast<BYTE *>(gf) + 0x1e82b4) != reinterpret_cast<void *>(getCore))
-        return E_NOINTERFACE;
-    ComPtr<IUnknown> core;
-    getCore(&core);
-    if (!core)
-        return E_NOINTERFACE;
-    constexpr GUID windowService{0x6c1f3073, 0x19c0, 0x47f5, {0xaa, 0xc8, 0x8f, 0x30, 0x38, 0x1d, 0x1b, 0x73}};
-    using GetService = HRESULT(STDMETHODCALLTYPE *)(IUnknown *, REFGUID, IUnknown **);
-    auto getService = Slot<GetService>(core.Get(), 8);
-    ComPtr<IUnknown> service;
-    if (!getService)
-        return E_NOINTERFACE;
-    auto result = getService(core.Get(), windowService, &service);
-    if (FAILED(result) || !service)
-        return FAILED(result) ? result : E_NOINTERFACE;
-    using GetWindow = HRESULT(STDMETHODCALLTYPE *)(IUnknown *, HWND, IUnknown **);
-    auto getWindow = Slot<GetWindow>(service.Get(), 9);
     ComPtr<IUnknown> popup;
-    if (!getWindow)
-        return E_NOINTERFACE;
-    result = getWindow(service.Get(), window, &popup);
-    if (FAILED(result) || !popup)
-        return FAILED(result) ? result : E_NOINTERFACE;
+    auto result = FindPopup(window, popup);
+    if (FAILED(result)) return result;
+    auto gf = reinterpret_cast<HMODULE>(gfImage);
 #ifdef TXGUI_CAPTION_DISCOVERY
     captionGroup.window = window;
     captionGroup.root = popup;
@@ -479,7 +446,7 @@ HRESULT Inspect(HWND window) {
     // popup vtable: the wrappers delegate to the same CFrame implementation.
     treeBudget = {};
     output << ",\"tree\":";
-    Tree(popup.Get(), count, at, 0);
+    Tree(popup.Get(), count, at, 0, popup.Get());
     output << ",\"nodes\":" << treeBudget.nodes << ",\"treeComplete\":" << (treeBudget.Complete() ? "true" : "false")
            << ",\"treeErrors\":" << treeBudget.errors << ",\"treeLimited\":" << treeBudget.limited
            << ",\"treeDuplicates\":" << treeBudget.duplicates << ",\"treeDepth\":" << treeBudget.deepest;
@@ -488,6 +455,13 @@ HRESULT Inspect(HWND window) {
 }
 } // namespace
 
+#if defined(TXGUI_SPLIT_EXPERIMENT)
+#include "txgui-split-live.h"
+#else
+#ifndef TXGUI_CAPTION_DISCOVERY
+#define MacdowsAdapterProbeV1 MacdowsTitleLayoutProbeV1
+#define MacdowsAdapterAttachV1 MacdowsTitleLayoutAttachV1
+#endif
 extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler::AdapterContextV1 *context) {
 #ifdef TXGUI_CAPTION_DISCOVERY
     captionGroup = {};
@@ -523,16 +497,10 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler
 #ifdef TXGUI_CAPTION_DISCOVERY
     buttonParents.clear();
     constexpr UINT_PTR expectedAdapter =
-#ifdef TXGUI_LEFT_LEASE
-        279;
-#elif defined(TXGUI_LEFT_EXPERIMENT)
-        278;
-#elif defined(TXGUI_TITLE_EXPERIMENT)
+#ifdef TXGUI_TITLE_EXPERIMENT
         277;
 #elif defined(TXGUI_ORDER_EXPERIMENT)
         276;
-#elif defined(TXGUI_D2D_DRAWING)
-        275;
 #elif defined(TXGUI_PAINT_OBSERVATION)
         274;
 #else
@@ -548,14 +516,10 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler
     // Schema discovery never claims to have attached a layout backend.
     return ERROR_NOT_SUPPORTED;
 }
-#ifdef TXGUI_LEFT_EXPERIMENT
-#include "txgui-left-live.h"
-#elif defined(TXGUI_TITLE_EXPERIMENT)
+#ifdef TXGUI_TITLE_EXPERIMENT
 #include "txgui-title-live.h"
 #elif defined(TXGUI_ORDER_EXPERIMENT)
 #include "txgui-order-live.h"
-#elif defined(TXGUI_D2D_DRAWING)
-#include "txgui-d2d-live.h"
 #elif defined(TXGUI_PAINT_OBSERVATION)
 #include "txgui-paint-live.h"
 #elif defined(TXGUI_ACTION_EXPERIMENT)
@@ -565,6 +529,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const style
     return ERROR_NOT_SUPPORTED;
 }
 #endif
+
+#endif // TXGUI_SPLIT_EXPERIMENT
 
 #ifdef FRAMEWORK_TYPELIB_TOOL
 int wmain(int argc, wchar_t **argv) {

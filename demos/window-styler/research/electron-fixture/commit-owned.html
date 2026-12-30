@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'unsafe-inline'">
+<style>
+body {margin:0}
+.part.titlebar,.titlebar-container,.titlebar-right,.window-controls-container {display:flex;height:36px}
+.titlebar-container {width:100%;app-region:drag}
+.titlebar-right {margin-left:auto}
+.window-controls-container div {width:36px}
+[data-window-changer-pending] > .part.titlebar {visibility:hidden}
+</style>
+<div class="monaco-workbench"><div class="monaco-grid-view"><div class="monaco-grid-branch-node"><div class="monaco-split-view2 vertical"><div class="monaco-scrollable-element"><div class="split-view-container"><div class="split-view-view visible" data-window-changer-pending style="position:absolute;top:0;width:100%"></div></div></div></div></div></div></div>
+<template><div class="part titlebar"><div class="titlebar-container">
+<div class="titlebar-left">Menu</div><div class="titlebar-right"><div class="window-controls-container"><div class="window-icon window-minimize"></div><div class="window-icon window-max-restore"></div><div class="window-icon window-close"></div></div></div>
+</div></div></template>
+<script type="module" src="commit-owned.mjs"></script>
+

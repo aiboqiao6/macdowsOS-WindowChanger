@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0-windows;net48</TargetFrameworks>
+    <LangVersion>12</LangVersion>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);STYLER_NULLABLE_ANNOTATIONS</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../managed-restore.cs" Link="ManagedRestore.cs" />
+    <Compile Include="TitleStrip.cs" />
+    <Compile Include="FormsLight.cs" />
+    <Compile Include="Entry.cs" />
+    <Compile Include="NotificationTitle.cs" />
+    <Compile Include="NotificationFrame.cs" />
+    <Compile Include="DockedFrame.cs" />
+    <Compile Include="PageHeaderTitle.cs" />
+    <Compile Include="MaterialTitle.cs" />
+    <Compile Include="../wpf-native-caption.cs" Link="NativeCaptionAccess.cs" />
+    <Compile Include="DocumentTitle.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="Accessibility" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48' and '$(UltraToolbarsDir)' != ''">
+    <DefineConstants>$(DefineConstants);STYLER_ULTRA</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' and '$(UltraToolbarsDir)' != ''">
+    <Compile Include="UltraFloatingTitle.cs" />
+    <Compile Include="UltraRibbonTitle.cs" />
+
+    <Reference Include="Infragistics2.Shared.v11.1;Infragistics2.Win.v11.1;Infragistics2.Win.UltraWinToolbars.v11.1">
+      <HintPath>$(UltraToolbarsDir)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

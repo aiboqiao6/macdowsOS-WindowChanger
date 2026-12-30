@@ -7,8 +7,10 @@
 
 namespace {
 int windows = 0;
-bool unseenNative{};
+bool unseenNative{}, editorFixture{};
+bool startupFixture{}, presentationFixture{};
 constexpr wchar_t KindProperty[] = L"Macdows.WindowStyler.Sample.Kind";
+constexpr UINT_PTR StartupSample = 0x100;
 HFONT CreateBodyFont(UINT dpi) {
     return CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
@@ -33,8 +35,12 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     }
     case WM_NCCREATE: {
         auto *create = reinterpret_cast<CREATESTRUCTW *>(lParam);
-        SetPropW(window, KindProperty,
-                 reinterpret_cast<HANDLE>(reinterpret_cast<UINT_PTR>(create->lpCreateParams) + 1));
+        const auto kind = reinterpret_cast<UINT_PTR>(create->lpCreateParams);
+        SetPropW(window, KindProperty, reinterpret_cast<HANDLE>((kind & ~StartupSample) + 1));
+        if (startupFixture && (kind & StartupSample)) {
+            SetPropW(window, styler::SampleShowStateProperty, reinterpret_cast<HANDLE>(1));
+            SetPropW(window, styler::SamplePaintStateProperty, reinterpret_cast<HANDLE>(1));
+        }
         break;
     }
     case WM_NCCALCSIZE:
@@ -42,8 +48,17 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             return 0;
         break;
     case WM_NCHITTEST:
-        if (reinterpret_cast<UINT_PTR>(GetPropW(window, KindProperty)) >= 3)
+        if (reinterpret_cast<UINT_PTR>(GetPropW(window, KindProperty)) >= 3) {
+            RECT outer{};
+            POINT origin{};
+            GetWindowRect(window, &outer);
+            ClientToScreen(window, &origin);
+            const auto dpi = GetDpiForWindow(window);
+            const LONG x = SHORT(LOWORD(lParam)) - outer.left, y = SHORT(HIWORD(lParam)) - origin.y;
+            if (y >= 0 && y < MulDiv(36, dpi, 96))
+                return x < MulDiv(8, dpi, 96) ? HTBORDER : HTCAPTION;
             return HTCLIENT;
+        }
         break;
     case WM_CREATE: {
         ++windows;
@@ -54,6 +69,9 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             SetScrollInfo(window, SB_VERT, &scroll, TRUE);
             SetScrollInfo(window, SB_HORZ, &scroll, TRUE);
         }
+        if (editorFixture && !CreateWindowExW(0, STATUSCLASSNAMEW, L"就绪", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window,
+                                              reinterpret_cast<HMENU>(201), nullptr, nullptr))
+            return -1;
         HFONT body = CreateBodyFont(GetDpiForWindow(window));
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(body));
         HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT",
@@ -66,6 +84,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         return 0;
     }
     case WM_SIZE: {
+        if (editorFixture)
+            SendDlgItemMessageW(window, 201, WM_SIZE, wParam, lParam);
         UINT dpi = GetDpiForWindow(window);
         int margin = MulDiv(28, dpi, 96);
         int top = MulDiv(146, dpi, 96);
@@ -95,12 +115,82 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         return 0;
     case WM_APP + 42:
         // Fault injection used by the integration test for a hung GUI thread.
+        SetPropW(window, L"Macdows.Sample.GuiBlocked", reinterpret_cast<HANDLE>(1));
         Sleep(static_cast<DWORD>(std::min<WPARAM>(wParam, 10000)));
+        RemovePropW(window, L"Macdows.Sample.GuiBlocked");
         return 0;
     case WM_APP + 43:
         DeleteMenu(GetSystemMenu(window, FALSE), SC_CLOSE, MF_BYCOMMAND);
         return 0;
+    case WM_APP + 47:
+        return EnableMenuItem(GetSystemMenu(window, FALSE), static_cast<UINT>(wParam),
+                              MF_BYCOMMAND | static_cast<UINT>(lParam)) != UINT(-1);
+    case styler::SampleCreateStartupWindow: {
+        if (!startupFixture)
+            break;
+        wchar_t className[256]{};
+        GetClassNameW(window, className, 256);
+        const bool frameless = wParam != 0;
+        const auto mode = static_cast<styler::SampleStartupMode>(lParam);
+        const bool visibleAtCreation = mode == styler::SampleStartupMode::VisibleAtCreation;
+        const bool switchFrame = mode == styler::SampleStartupMode::SwitchFrameBeforeShow;
+        const bool initialFrameless = switchFrame ? !frameless : frameless;
+        const DWORD frame = !editorFixture && mode == styler::SampleStartupMode::TitleLater ? WS_CAPTION | WS_THICKFRAME
+                                                                                            : WS_OVERLAPPEDWINDOW;
+        const DWORD style =
+            (initialFrameless ? WS_POPUP : frame) | WS_CLIPCHILDREN | (visibleAtCreation ? WS_VISIBLE : 0);
+        const bool titleBeforeShow = mode == styler::SampleStartupMode::TitleBeforeImmediateShow;
+        auto title = titleBeforeShow || mode == styler::SampleStartupMode::TitleLater ? L"" : L"Startup fixture";
+        HMENU editorMenu{};
+        if (editorFixture && !frameless) {
+            editorMenu = CreateMenu();
+            auto file = CreatePopupMenu();
+            AppendMenuW(file, MF_STRING, 302, L"关闭");
+            AppendMenuW(editorMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"文件(&F)");
+        }
+        auto sample = CreateWindowExW(presentationFixture ? WS_EX_TOPMOST : 0, className, title, style, 260, 220, 580,
+                                      380, nullptr, editorMenu, GetModuleHandleW(nullptr),
+                                      reinterpret_cast<void *>(StartupSample | (initialFrameless ? 2u : 0u)));
+        if (sample && switchFrame) {
+            SetPropW(sample, KindProperty, reinterpret_cast<HANDLE>(frameless ? 3u : 1u));
+            SetWindowLongPtrW(sample, GWL_STYLE, (frameless ? WS_POPUP : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN);
+            SetWindowPos(sample, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        if (sample && titleBeforeShow)
+            SetWindowTextW(sample, L"Startup fixture");
+        if (sample && (titleBeforeShow || switchFrame || mode == styler::SampleStartupMode::ShowImmediately))
+            SendMessageW(sample, styler::SampleShowStartupWindow, 0, 0);
+        if (sample && visibleAtCreation)
+            UpdateWindow(sample);
+        // Reply with the hidden handle before a bounded startup task. Only
+        // this fixture thread is busy, and it never holds a controller lock.
+        if (sample && mode == styler::SampleStartupMode::Hidden && wcsstr(GetCommandLineW(), L"--busy-before-show") &&
+            ReplyMessage(reinterpret_cast<LRESULT>(sample)))
+            Sleep(1000);
+        return reinterpret_cast<LRESULT>(sample);
+    }
+    case styler::SampleNameStartupWindow:
+        if (!startupFixture || !GetPropW(window, styler::SampleShowStateProperty))
+            break;
+        return SetWindowTextW(window, L"Startup fixture");
+    case styler::SampleShowStartupWindow:
+        if (!startupFixture || !GetPropW(window, styler::SampleShowStateProperty))
+            break;
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        UpdateWindow(window);
+        return IsWindowVisible(window);
+    case WM_WINDOWPOSCHANGING:
+        if (startupFixture && GetPropW(window, styler::SampleShowStateProperty) == reinterpret_cast<HANDLE>(1) &&
+            (reinterpret_cast<WINDOWPOS *>(lParam)->flags & SWP_SHOWWINDOW))
+            SetPropW(window, styler::SampleShowStateProperty,
+                     reinterpret_cast<HANDLE>(GetPropW(window, styler::OwnerProperty) ? 2uLL : 3uLL));
+        break;
     case WM_PAINT: {
+        if (startupFixture && GetPropW(window, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(1) &&
+            IsWindowVisible(window))
+            SetPropW(window, styler::SamplePaintStateProperty,
+                     reinterpret_cast<HANDLE>(GetPropW(window, styler::OwnerProperty) ? 2uLL : 3uLL));
         PAINTSTRUCT paint{};
         HDC dc = BeginPaint(window, &paint);
         RECT client{};
@@ -138,7 +228,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    editorFixture = wcsstr(command, L"--editor-fixture") != nullptr;
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
     WNDCLASSEXW cls{sizeof(cls)};
     cls.lpfnWndProc = Procedure;
@@ -147,7 +238,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
     cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     const wchar_t *classes[] = {styler::TargetClass, styler::TargetClass, L"Qt6QWindowIcon.Sample",
                                 L"Chrome_WidgetWin_1.Sample", L"Macdows.CustomClient.Sample"};
+    const bool misleadingClass = wcsstr(command, L"--native-with-framework-name") != nullptr;
+    if (misleadingClass)
+        classes[0] = classes[3];
     unseenNative = wcsstr(command, L"--unseen") != nullptr;
+    startupFixture = wcsstr(command, L"--startup-fixture") != nullptr;
+    presentationFixture = startupFixture && wcsstr(command, L"--presentation-fixture") != nullptr;
     std::wstring unseenClass =
         L"UnverifiedNative-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
     if (unseenNative)
@@ -155,6 +251,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
     for (const auto *name : classes) {
         cls.lpszClassName = name;
         RegisterClassExW(&cls);
+    }
+    bool gatedStartup = false;
+    if (startupFixture) {
+        constexpr wchar_t option[] = L"--fixture-gate ";
+        if (const auto value = wcsstr(command, option)) {
+            const auto prefix = L"Local\\Macdows.WindowStyler.Fixture." + std::wstring(value + ARRAYSIZE(option) - 1);
+            auto ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, (prefix + L".Ready").c_str());
+            auto start = OpenEventW(SYNCHRONIZE, FALSE, (prefix + L".Start").c_str());
+            gatedStartup = ready && start && SetEvent(ready) && WaitForSingleObject(start, 15000) == WAIT_OBJECT_0;
+            if (start)
+                CloseHandle(start);
+            if (ready)
+                CloseHandle(ready);
+            if (!gatedStartup)
+                return ERROR_CANCELLED;
+        }
     }
     bool frameworkPolicy = wcsstr(command, L"--custom-frameworks") != nullptr;
     if (frameworkPolicy) {
@@ -184,7 +296,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
                                L"Sample · Unknown custom frame"};
     for (int i = 0; i < (frameworkPolicy ? 0 : variants ? 5 : pair ? 2 : 1); ++i) {
         HMENU menu{};
-        if (i == 1 || wcsstr(command, L"--menu")) {
+        if (editorFixture || i == 1 || wcsstr(command, L"--menu")) {
             menu = CreateMenu();
             HMENU file = CreatePopupMenu();
             AppendMenuW(file, MF_STRING, 301, L"更新窗口标题");
@@ -194,11 +306,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
         UINT dpi = GetDpiForSystem();
         DWORD style =
             i == 2 ? WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX : WS_OVERLAPPEDWINDOW;
-        if (i == 1)
+        if (i == 1 && !editorFixture)
             style |= WS_VSCROLL | WS_HSCROLL;
+        if (gatedStartup && i == 1)
+            style |= WS_VISIBLE;
+        const auto kind = static_cast<UINT_PTR>(i) | (gatedStartup ? StartupSample : 0);
         HWND window = CreateWindowExW(0, classes[i], titles[i], style | WS_CLIPCHILDREN, 120 + i * 50, 90 + i * 35,
                                       MulDiv(680, dpi, 96), MulDiv(480, dpi, 96), nullptr, menu, instance,
-                                      reinterpret_cast<void *>(static_cast<UINT_PTR>(i)));
+                                      reinterpret_cast<void *>(kind));
         if (!window)
             return 1;
         if (unseenNative) {

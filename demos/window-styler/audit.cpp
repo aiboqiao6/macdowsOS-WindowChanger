@@ -1,3 +1,5 @@
+#include "adapter-window-role.h"
+#include "framework.h"
 #include "inline.h"
 #include "host-client.h"
 #include "visual.h"
@@ -103,11 +105,6 @@ bool Identity(HWND window, DWORD pid, DWORD thread) {
     DWORD currentThread = styler::WindowThreadProcessId(window, &current);
     return IsWindow(window) && current == pid && currentThread == thread;
 }
-bool Send(HWND window, UINT message, WPARAM param = 0, LPARAM data = 0, DWORD_PTR *result = nullptr) {
-    DWORD_PTR ignored{};
-    return SendMessageTimeoutW(window, message, param, data, SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500,
-                               result ? result : &ignored) != 0;
-}
 void Pump(DWORD milliseconds) {
     ULONGLONG end = GetTickCount64() + milliseconds;
     do {
@@ -190,20 +187,26 @@ std::vector<HWND> Windows() {
     std::vector<HWND> windows;
     EnumWindows(
         [](HWND window, LPARAM param) -> BOOL {
-            if (IsWindowVisible(window) && GetWindowTextLengthW(window))
+            if (IsWindowVisible(window) &&
+                styler::HasAdapterStartupIdentity(window, GetWindowLongPtrW(window, GWL_STYLE),
+                                                  GetWindowLongPtrW(window, GWL_EXSTYLE)))
                 reinterpret_cast<std::vector<HWND> *>(param)->push_back(window);
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&windows));
     return windows;
 }
+std::wstring FrameworkJson(const styler::FrameworkInfo &framework) {
+    return L"\"frameworkId\":" + Json(framework.id) + L",\"framework\":" + Json(framework.name) + L",\"runtime\":" +
+           Json(framework.runtime);
+}
 std::wstring Describe(HWND window, bool direct = false) {
     auto c = direct ? styler::InspectInline(window) : styler::Inspect(window);
     return L"{\"hwnd\":" + Json(Hex(reinterpret_cast<UINT_PTR>(window))) + L",\"pid\":" + std::to_wstring(c.pid) +
            L",\"title\":" + Json(c.title) + L",\"class\":" + Json(c.className) + L",\"process\":" +
-           Json(ProcessPath(c.pid)) + L",\"framework\":" + Json(c.framework) + L",\"runtime\":" + Json(c.runtime) +
-           L",\"architecture\":" + Json(Architecture(c.pid)) + L",\"integrity\":" + Json(Integrity(c.pid)) +
-           L",\"geometry\":" + SnapshotJson(Capture(window)) + L",\"owner\":" +
+           Json(ProcessPath(c.pid)) + L"," + FrameworkJson(styler::DetectFramework(window)) + L",\"architecture\":" +
+           Json(Architecture(c.pid)) + L",\"integrity\":" + Json(Integrity(c.pid)) + L",\"geometry\":" +
+           SnapshotJson(Capture(window)) + L",\"owner\":" +
            Json(Hex(reinterpret_cast<UINT_PTR>(GetPropW(window, styler::OwnerProperty)))) + L",\"eligible\":" +
            (c.supported ? L"true" : L"false") + L",\"adapter\":" + Json(c.adapter) + L",\"reason\":" + Json(c.reason) +
            L"}";
@@ -226,6 +229,7 @@ struct Check {
 };
 struct Outcome {
     std::wstring identity, title, className, status, reason;
+    styler::FrameworkInfo framework;
     DWORD pid{};
     std::vector<Check> checks;
     std::wstring observations = L"[]", before = L"null", restored = L"null";
@@ -234,10 +238,11 @@ struct Outcome {
     }
     void Save(const fs::path &base) const {
         std::wstring json = L"{\"hwnd\":" + Json(identity) + L",\"pid\":" + std::to_wstring(pid) + L",\"title\":" +
-                            Json(title) + L",\"class\":" + Json(className) + L",\"status\":" + Json(status) +
-                            L",\"reason\":" + Json(reason) + L",\"checks\":[";
+                            Json(title) + L",\"class\":" + Json(className) + L"," + FrameworkJson(framework) +
+                            L",\"status\":" + Json(status) + L",\"reason\":" + Json(reason) + L",\"checks\":[";
         std::wstring md = L"### " + title + L" (" + identity + L", PID " + std::to_wstring(pid) + L")\n\n" +
-                          L"窗口类：`" + className + L"`  \n结果：**" + status + L"**。" + reason + L"\n\n";
+                          L"窗口类：`" + className + L"`  \n框架：" + framework.name + L"  \n结果：**" + status +
+                          L"**。" + reason + L"\n\n";
         bool first = true;
         for (const auto &c : checks) {
             if (!first)
@@ -259,6 +264,7 @@ Outcome MakeOutcome(HWND window) {
     out.pid = c.pid;
     out.title = c.title;
     out.className = c.className;
+    out.framework = styler::DetectFramework(window);
     out.before = SnapshotJson(Capture(window));
     return out;
 }

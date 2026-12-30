@@ -1,4 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><EnableWindowsTargeting>true</EnableWindowsTargeting></PropertyGroup>
- <ItemGroup><Compile Include="../wpf-inline.cs" Link="Entry.cs" /></ItemGroup>
+ <PropertyGroup><TargetFramework>net6.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><EnableWindowsTargeting>true</EnableWindowsTargeting></PropertyGroup>
+ <ItemGroup>
+    <Compile Include="../managed-restore.cs" Link="ManagedRestore.cs" />
+  <Compile Include="../wpf-inline.cs" Link="Entry.cs" />
+  <Compile Include="../wpf-caption-suppression.cs" Link="CaptionPropertySuppression.cs" />
+  <Compile Include="../wpf-light.cs" Link="WpfLight.cs" />
+  <Compile Include="../wpf-native-caption.cs" Link="NativeCaptionAccess.cs" />
+  <Compile Include="../wpf-stock-frame.cs" Link="StockFrame.cs" />
+  <Compile Include="../wpf-ribbon.cs" Link="RibbonTitle.cs" />
+  <Compile Include="../wpf-image-title.cs" Link="ImageTitle.cs" />
+  <Compile Include="../wpf-embedded-title.cs" Link="EmbeddedTitle.cs" />
+  <Compile Include="../wpf-group-title.cs" Link="GroupTitle.cs" />
+  <Compile Include="../wpf-click-title.cs" Link="ClickTitle.cs" />
+ </ItemGroup>
 </Project>

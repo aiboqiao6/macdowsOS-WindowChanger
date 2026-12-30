@@ -26,6 +26,16 @@ PROFILES = (
         'node_accessors': ((0x1af9a0, '488b4110c3'), (0x1dc680, '488b4108c3'),
                            (0x1dbe70, '488b4118c3'), (0x1dc6b0, '488b4120c3')),
     },
+    {
+        'name': '16.0.14334.21116-readonly',
+        'modules': {
+            'mso40uiwin32client.dll': ('F7816CC4-A051-4ED9-8A5F-E2AE571FBE9C', 2),
+            'mso98win32client.dll': ('AEFE25EF-B7CC-4DBA-B3C8-7099769CEE42', 2),
+            'mso.dll': ('F0EEC895-0436-419F-9D0D-D649686BEB11', 2),
+        },
+        'node_accessors': ((0x1afc90, '488b4110c3'), (0x1dc970, '488b4108c3'),
+                           (0x1dc160, '488b4118c3'), (0x1dc9a0, '488b4120c3')),
+    },
 )
 
 

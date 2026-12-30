@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.22)
+project(InstalledPopupCheck LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.10.3 EXACT REQUIRED COMPONENTS QuickWidgets Test)
+add_library(PopupCheck MODULE check.cpp)
+target_compile_definitions(PopupCheck PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(PopupCheck PRIVATE /utf-8 /permissive-)
+target_link_libraries(PopupCheck PRIVATE Qt6::QuickWidgets Qt6::Test)
+set_target_properties(PopupCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/plugins/generic"
+                                         LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/plugins/generic")

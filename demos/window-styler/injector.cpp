@@ -71,7 +71,7 @@ int wmain(int argc, wchar_t **argv) {
                        << L" | " << c.title << L" | " << (c.supported ? c.adapter : c.reason) << L"\n";
         std::wcout << L"Usage: WindowInjector --apply 0xHWND [--duration seconds]\n       WindowInjector --all "
                       L"[--duration seconds]\n       WindowInjector --detach 0xHWND | --restore-all\nClass matches are "
-                      L"candidates; plugin Probe validates the actual layout before mutation.\n";
+                      L"framework evidence; the original title layout is verified inside the application.\n";
         return 0;
     }
     if (wcscmp(argv[1], L"--restore-all") == 0)

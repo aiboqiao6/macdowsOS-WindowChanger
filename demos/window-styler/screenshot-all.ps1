@@ -15,7 +15,7 @@ function TestLights($colors,$capabilities){
  if($colors.Count -ne 3){return $false}
  $expected=@('FF5F57','FFBD2E','28C840')
  for($i=0;$i -lt 3;$i++){
-  if($colors[$i] -in @('808080','D0D0CF') -and $capabilities.Count -eq 3 -and -not $capabilities[$i]){continue}
+  if($colors[$i] -in @('969696','808080','D0D0CF') -and $capabilities.Count -eq 3 -and -not $capabilities[$i]){continue}
   for($c=0;$c -lt 6;$c+=2){if([Math]::Abs([Convert]::ToInt32($colors[$i].Substring($c,2),16)-[Convert]::ToInt32($expected[$i].Substring($c,2),16)) -gt 2){return $false}}
  }
  return $true

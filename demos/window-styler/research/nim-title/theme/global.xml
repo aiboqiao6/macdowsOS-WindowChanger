@@ -1,0 +1,4 @@
+<Global>
+  <Font id="system" name="Segoe UI" size="12" default="true" />
+  <TextColor name="normal" value="#ff202020" />
+</Global>

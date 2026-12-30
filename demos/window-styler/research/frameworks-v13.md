@@ -4,7 +4,7 @@
 
 ## Chromium Views 多 ABI
 
-当前 Edge 与 Chrome 使用同一个 `views-inline.cpp`。`views-profiles.h` 描述框架字段和入口指令，注册 264 / 265 分别筛选经过核验的 CodeView：
+本页仅记录 v13 旧实验，相关位置改写已移除。当前只读检查见[原生外框观察](frameworks-v12.md)。旧实验中 Edge 与 Chrome 曾使用同一个 `views-inline.cpp`。`views-profiles.h` 描述框架字段和入口指令，注册 264 / 265 分别筛选经过核验的 CodeView：
 
 | CodeView / age | 已验证的本机框架构建 |
 | --- | --- |
@@ -34,6 +34,6 @@
 
 2026-11-01 09:44，实验探针通过系统 `Windows.UI.Xaml.dll` 的 diagnostics 连接 Windows App SDK 2 目标，造成照片及记事本退出。系统 Application Error 1000 记录异常 `e0464645`，故障模块为 `Microsoft.Internal.FrameworkUdk.System.dll`。这是本轮实际故障，不能计为适配成功。事件记录保存在 `out/live-v13/winui3-experimental-failures.json`。
 
-已停用该入口：`winui3-probe/probe.cpp` 的旧导出直接返回 `ERROR_NOT_SUPPORTED`。研究加载器在任何远程分配或载入之前要求目标存在自有测试窗口标记 `Macdows.WindowStyler.Sample`；目标内根枚举也再次检查。当前用户窗口会被拒绝。发行包不包含研究探针目录。
+历史入口已停用，后续清理移除了只返回 `ERROR_NOT_SUPPORTED` 的旧诊断 DLL 和构建目标。研究加载器在任何远程分配或载入之前要求目标存在自有测试窗口标记 `Macdows.WindowStyler.Sample`；目标内根枚举也再次检查。当前用户窗口会被拒绝。发行包不包含研究探针目录。
 
 后续仅在独立 WinUI 3 测试程序验证过另一条根枚举入口：Microsoft.UI.Xaml.dll CodeView `4ACDBE85-D668-192E-B8B6-A9334AC91B79` / 1，`DXamlCore::GetCurrent` RVA `0x3a24b8`，`DiagnosticsInterop::GetXamlIslandRoots` RVA `0x731804`。原 GUI 线程返回一个 DesktopWindowXamlSource 及其 WindowChrome / 原 Grid 树。它只证明根读取成功，不证明生产窗口适配、稳定性或其他版本兼容。未注册为正式后端。

@@ -1,0 +1,11 @@
+name: title_layout_fixture
+publish_to: none
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  window_manager: 0.5.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

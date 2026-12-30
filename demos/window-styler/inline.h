@@ -2,30 +2,9 @@
 #include "session.h"
 
 namespace styler {
-Candidate InspectInline(HWND window);
+void PrepareInlineProfiles();
+// BeforeShow callers fill display metadata only after successful preparation.
+void DescribeInline(Candidate &candidate);
+Candidate InspectInline(HWND window, AttachTiming timing = AttachTiming::Visible);
 std::vector<Candidate> EnumerateInline();
-class InlineSession {
-  public:
-    explicit InlineSession(HWND owner) : session_(owner) {}
-    ~InlineSession() {
-        RestoreAll();
-    }
-    Result Apply(HWND window);
-    Result Restore(HWND window);
-    Result RestoreAll();
-    bool Owns(HWND window) const {
-        return session_.Owns(window);
-    }
-    size_t Count() const {
-        size_t count = session_.Count();
-        for (auto const &pair : embedded_)
-            if (session_.Owns(pair.second) && count)
-                --count;
-        return count;
-    }
-
-  private:
-    Session session_;
-    std::map<HWND, HWND> embedded_;
-};
 } // namespace styler

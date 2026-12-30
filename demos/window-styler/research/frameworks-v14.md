@@ -67,6 +67,6 @@ GF.dll 的 241 个具名导出包含框架 API：
 
 ## 复现
 
-本机 SDK 生成输入可用 `prepare-winui3-sdk.ps1 -PlanOnly` 查看。该计划检查已通过；新生成过程没有在本轮覆盖现有构建头文件。启用 CMake 的 `STYLER_WINUI3_EXPERIMENT` 并具备 `out/winui3-sdk` 投影后，可构建 WinUI3Demo / WinUI3InlineTarget，再运行 `test-winui3-inline.ps1`。
+本机 SDK 生成输入可用 `prepare-winui3-sdk.ps1 -PlanOnly` 查看。本页记录旧演示。当前源码中的自绘标题夹具和只读标题诊断见 [项目待办](../../../TODO.md)。
 
 只读研究工具 `read-framework-objects.py` 提取 HWND 对象、vtable 和模块归属；`inspect-framework-library.py` 提取 CodeView、导出及 RTTI 字符串。原始报告均位于 `out/live-v14/`，不会据此自动启用后端。

@@ -5,6 +5,13 @@
 #include <iostream>
 
 int wmain(int argc, wchar_t **argv) {
+#ifdef OFFICE_FLOW
+    wchar_t desktop[128]{};
+    DWORD needed{};
+    if (argc != 2 || !GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                    desktop, sizeof(desktop), &needed) || !std::wstring_view(desktop).starts_with(L"WindowChanger-Capture-"))
+        return ERROR_NOT_SUPPORTED;
+#endif
     if (argc != 2 && !(argc == 3 && !wcscmp(argv[2], L"--active"))) {
         std::wcerr << L"Usage: FrameworkResearchHost <TXGui HWND>\n";
         return ERROR_INVALID_PARAMETER;
@@ -18,12 +25,11 @@ int wmain(int argc, wchar_t **argv) {
     ResearchPlacement placement;
     wchar_t name[128]{};
     GetClassNameW(target, name, 128);
-#ifdef OFFICE_READONLY
-#ifdef OFFICE_TRANSACTIONS
-    constexpr UINT_PTR adapter = 270;
-    constexpr auto reportPrefix = L"office-transactions-";
-#else
+#if defined(OFFICE_READONLY) || defined(OFFICE_FLOW)
     constexpr UINT_PTR adapter = 269;
+#ifdef OFFICE_FLOW
+    constexpr auto reportPrefix = L"office-flow-";
+#else
     constexpr auto reportPrefix = L"office-readonly-";
 #endif
     bool accepted{};
@@ -39,18 +45,21 @@ int wmain(int argc, wchar_t **argv) {
         reinterpret_cast<LPARAM>(&accepted));
     if (!accepted)
 #else
-#ifdef TXGUI_LEFT_EXPERIMENT
-    constexpr UINT_PTR adapter = 278;
-    constexpr auto reportPrefix = L"txgui-left-";
+#ifdef TXGUI_SPLIT_EXPERIMENT
+    wchar_t desktop[128]{};
+    DWORD needed{};
+    if (argc != 2 || !GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                    desktop, sizeof(desktop), &needed) ||
+        !std::wstring_view(desktop).starts_with(L"WindowChanger-StartupTest-Capture-"))
+        return ERROR_NOT_SUPPORTED;
+    constexpr UINT_PTR adapter = 300;
+    constexpr auto reportPrefix = L"txgui-split-";
 #elif defined(TXGUI_TITLE_EXPERIMENT)
     constexpr UINT_PTR adapter = 277;
     constexpr auto reportPrefix = L"txgui-title-";
 #elif defined(TXGUI_ORDER_EXPERIMENT)
     constexpr UINT_PTR adapter = 276;
     constexpr auto reportPrefix = L"txgui-order-";
-#elif defined(TXGUI_D2D_DRAWING)
-    constexpr UINT_PTR adapter = 275;
-    constexpr auto reportPrefix = L"txgui-d2d-drawing-";
 #elif defined(TXGUI_PAINT_OBSERVER)
     constexpr UINT_PTR adapter = 274;
     constexpr auto reportPrefix = L"txgui-paint-observation-";
@@ -70,8 +79,8 @@ int wmain(int argc, wchar_t **argv) {
 #ifdef TXGUI_ACTIONS
     activate = true;
 #endif
-#if defined(TXGUI_PAINT_OBSERVER) || defined(TXGUI_D2D_DRAWING) || defined(TXGUI_ORDER_EXPERIMENT) ||                  \
-    defined(TXGUI_TITLE_EXPERIMENT) || defined(TXGUI_LEFT_EXPERIMENT)
+#if defined(TXGUI_PAINT_OBSERVER) || defined(TXGUI_ORDER_EXPERIMENT) ||                  \
+    defined(TXGUI_TITLE_EXPERIMENT)
     activate = true;
 #endif
     if (activate) {
@@ -99,7 +108,8 @@ int wmain(int argc, wchar_t **argv) {
     {
         styler::Session session(owner);
         auto result = session.Apply(target, static_cast<styler::Adapter>(adapter));
-        // A research probe must decline Attach; discovery is recorded separately.
+        // A scoped transaction must finish and restore before returning.
+        // Neither it nor a read-only probe may leave a persistent attachment.
         auto length = WideCharToMultiByte(CP_UTF8, 0, result.message.data(), static_cast<int>(result.message.size()),
                                           nullptr, 0, nullptr, nullptr);
         std::string message(length, '\0');
@@ -118,17 +128,19 @@ int wmain(int argc, wchar_t **argv) {
         return ERROR_FILE_NOT_FOUND;
     if (!placement.Finish())
         return ERROR_INVALID_STATE;
-#if defined(OFFICE_TRANSACTIONS) || defined(TXGUI_ACTIONS) || defined(TXGUI_PAINT_OBSERVER) ||                         \
-    defined(TXGUI_D2D_DRAWING) || defined(TXGUI_ORDER_EXPERIMENT) || defined(TXGUI_TITLE_EXPERIMENT) || defined(TXGUI_LEFT_EXPERIMENT)
+#ifdef OFFICE_FLOW
+    std::ifstream state(report);
+    std::string outcome((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
+    return outcome.find("\"handedOff\":1,") != std::string::npos &&
+           outcome.find("\"restored\":1}") != std::string::npos ? 0 : ERROR_INVALID_DATA;
+#endif
+#if defined(TXGUI_ACTIONS) || defined(TXGUI_PAINT_OBSERVER) ||                         \
+    defined(TXGUI_ORDER_EXPERIMENT) || defined(TXGUI_TITLE_EXPERIMENT) || defined(TXGUI_SPLIT_EXPERIMENT)
     std::ifstream file(report);
     std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-#ifdef TXGUI_LEFT_EXPERIMENT
+#ifdef TXGUI_SPLIT_EXPERIMENT
     std::cout << text << '\n';
-    return text.find("\"failures\":0,") != std::string::npos &&
-                   text.find("\"layoutModified\":true,") != std::string::npos &&
-                   text.find("\"restored\":true,") != std::string::npos
-               ? 0
-               : ERROR_INVALID_DATA;
+    return text.find("\"passed\":true") != std::string::npos ? 0 : ERROR_INVALID_DATA;
 #elif defined(TXGUI_TITLE_EXPERIMENT)
     std::cout << text << '\n';
     return text.find("\"failures\":0,") != std::string::npos &&
@@ -141,14 +153,6 @@ int wmain(int argc, wchar_t **argv) {
     return text.find("\"failures\":0,") != std::string::npos &&
                    text.find("\"orderModified\":true,") != std::string::npos &&
                    text.find("\"duringStatePreserved\":true,") != std::string::npos &&
-                   text.find("\"restored\":true,") != std::string::npos
-               ? 0
-               : ERROR_INVALID_DATA;
-#elif defined(TXGUI_D2D_DRAWING)
-    std::cout << text << '\n';
-    return text.find("\"failures\":0,") != std::string::npos &&
-                   text.find("\"syntheticNotifications\":false,") != std::string::npos &&
-                   text.find("\"pixelsWritten\":true,") != std::string::npos &&
                    text.find("\"restored\":true,") != std::string::npos
                ? 0
                : ERROR_INVALID_DATA;
@@ -167,12 +171,6 @@ int wmain(int argc, wchar_t **argv) {
                    text.find("\"restoreInput\":true,") != std::string::npos &&
                    text.find("\"minimizeInput\":true,") != std::string::npos &&
                    text.find("\"restored\":true,") != std::string::npos
-               ? 0
-               : ERROR_INVALID_DATA;
-#else
-    return text.find("\"failures\":0,") != std::string::npos &&
-                   text.find("\"propertiesWritten\":12,") != std::string::npos &&
-                   text.find("\"localValuesRestored\":true,") != std::string::npos
                ? 0
                : ERROR_INVALID_DATA;
 #endif

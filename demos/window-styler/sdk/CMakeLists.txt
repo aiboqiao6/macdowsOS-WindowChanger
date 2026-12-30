@@ -8,5 +8,4 @@ add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WIN
 if(MSVC)
     add_compile_options(/utf-8 /permissive-)
 endif()
-add_library(SampleCaptionAdapter SHARED sample-caption-adapter.cpp ../chrome.cpp)
-target_link_libraries(SampleCaptionAdapter PRIVATE comctl32 dwmapi uxtheme)
+add_library(RejectProbeAdapter SHARED reject-probe-adapter.cpp)

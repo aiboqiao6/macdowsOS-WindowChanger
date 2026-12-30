@@ -1,0 +1,28 @@
+<Application xmlns="http://schemas.microsoft.com/windows/2009/Ribbon">
+  <Application.Commands>
+    <Command Name="Tools" Id="100" LabelTitle="Quick tools"/>
+    <Command Name="Keep" Id="101" LabelTitle="Original action"/>
+    <Command Name="Home" Id="102" LabelTitle="Home"/>
+    <Command Name="GroupTools" Id="103" LabelTitle="Tools"/>
+    <Command Name="Extra" Id="104" LabelTitle="Extra action"/>
+  </Application.Commands>
+  <Application.Views>
+    <Ribbon>
+      <Ribbon.QuickAccessToolbar>
+        <QuickAccessToolbar CommandName="Tools">
+          <QuickAccessToolbar.ApplicationDefaults>
+            <Button CommandName="Keep"/>
+          </QuickAccessToolbar.ApplicationDefaults>
+        </QuickAccessToolbar>
+      </Ribbon.QuickAccessToolbar>
+      <Ribbon.Tabs>
+        <Tab CommandName="Home">
+          <Group CommandName="GroupTools" SizeDefinition="TwoButtons">
+            <Button CommandName="Keep"/>
+            <Button CommandName="Extra"/>
+          </Group>
+        </Tab>
+      </Ribbon.Tabs>
+    </Ribbon>
+  </Application.Views>
+</Application>

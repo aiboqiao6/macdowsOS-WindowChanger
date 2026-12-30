@@ -1,9 +1,14 @@
 #pragma once
 // Public, read-only selection for a top-client TabView island. The caller must
 // obtain sources through the guarded runtime entry, on the owning GUI thread.
-#include "tab-strip-slot.h"
+#include "title-roots.h"
+#include <winrt/Microsoft.UI.Content.h>
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <algorithm>
+#include <cmath>
 
 namespace styler::research::winui {
+namespace w = winrt::Microsoft::UI::Windowing;
 struct TabTitleSource {
     x::Hosting::DesktopWindowXamlSource source{nullptr};
     c::TabView tabs{nullptr};
@@ -16,8 +21,12 @@ inline bool TabTitleNodes(x::DependencyObject const &node, unsigned depth, unsig
     if (!node || !remaining || depth > 24)
         return false;
     --remaining;
-    if (auto view = node.try_as<c::TabView>())
+    if (auto view = node.try_as<c::TabView>()) {
+        // The outer strip owns its tab items and content. Their controls cannot
+        // be independent title strips for this island.
         tabs.push_back(view);
+        return true;
+    }
     const auto count = x::Media::VisualTreeHelper::GetChildrenCount(node);
     for (int i = 0; i < count; ++i)
         if (!TabTitleNodes(x::Media::VisualTreeHelper::GetChild(node, i), depth + 1, remaining, tabs))
@@ -61,8 +70,10 @@ inline TabTitleSource MatchTabTitle(HWND hwnd, std::vector<x::Hosting::DesktopWi
         RECT bounds{};
         if (GetParent(child) != hwnd || !GetWindowRect(child, &bounds))
             return {};
-        // Only a short island at the client's top can host this caption slot.
-        if (bounds.top < origin.y || bounds.top - origin.y > 96 || bounds.bottom - bounds.top > 120)
+        // A hidden, still-loaded title tree cannot present or accept input.
+        // Only a visible short island at the client's top can host this slot.
+        if (!IsWindowVisible(child) || bounds.top < origin.y ||
+            bounds.top - origin.y > 96 || bounds.bottom - bounds.top > 120)
             continue;
         auto element = root.try_as<x::FrameworkElement>();
         if (!element || !element.IsLoaded())
@@ -74,6 +85,7 @@ inline TabTitleSource MatchTabTitle(HWND hwnd, std::vector<x::Hosting::DesktopWi
             ++matches;
             const auto scale = xamlRoot.RasterizationScale();
             auto point = view.TransformToVisual(root).TransformPoint({0, 0});
+
             if (!view.IsLoaded() || view.Visibility() != x::Visibility::Visible || view.Opacity() != 1 ||
                 view.FlowDirection() != x::FlowDirection::LeftToRight ||
                 element.FlowDirection() != x::FlowDirection::LeftToRight || view.ActualWidth() < 220 ||
@@ -88,6 +100,7 @@ inline TabTitleSource MatchTabTitle(HWND hwnd, std::vector<x::Hosting::DesktopWi
             result = {source, view};
         }
     }
+
     return matches == 1 ? result : TabTitleSource{};
 }
 } // namespace styler::research::winui

@@ -1,8 +1,8 @@
-param([string]$OutputDirectory,[string]$RuntimeDirectory,[switch]$SoftwareOnly)
+param([string]$OutputDirectory,[string]$RuntimeDirectory,[switch]$SoftwareOnly,[switch]$IncludeDesktop)
 $ErrorActionPreference='Stop'
 if(-not $OutputDirectory) { $OutputDirectory=Join-Path $PSScriptRoot '..\out\live-v33\inventory' }
 if(-not $RuntimeDirectory) { $RuntimeDirectory=Join-Path $PSScriptRoot '..\out\vs-auto-x64\Release' }
-$OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
+$OutputDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 [void](New-Item -ItemType Directory -Force -Path $OutputDirectory)
 $uninstall=@('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
     'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -15,16 +15,32 @@ $packages=@(Get-AppxPackage | Where-Object {-not $_.IsFramework -and -not $_.IsR
     Select-Object Name,PackageFullName,Architecture,InstallLocation)
 $shortcuts=@()
 $shell=New-Object -ComObject WScript.Shell
-foreach($root in @([Environment]::GetFolderPath('StartMenu'),[Environment]::GetFolderPath('CommonStartMenu'))) {
+$roots=@([Environment]::GetFolderPath('StartMenu'),[Environment]::GetFolderPath('CommonStartMenu'))
+if($IncludeDesktop) {
+    $desktopRoots=@([Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('CommonDesktopDirectory'))
+    $roots+=$desktopRoots
+    $namespace=New-Object -ComObject Shell.Application
+}
+foreach($root in $roots) {
+    if (!$root -or !(Test-Path -LiteralPath $root)) {continue}
     foreach($file in @(Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -ErrorAction SilentlyContinue)) {
         try {
             $shortcut=$shell.CreateShortcut($file.FullName)
-            $shortcuts+=[pscustomobject]@{name=$file.BaseName;target=$shortcut.TargetPath;arguments=$shortcut.Arguments}
+            $record=[ordered]@{name=$file.BaseName;target=$shortcut.TargetPath;arguments=$shortcut.Arguments}
+            if ($IncludeDesktop) {
+                $record.desktop=($root -in $desktopRoots)
+                if ($record.desktop -and !$record.target) {
+                    $item=$namespace.NameSpace($file.DirectoryName).ParseName($file.Name)
+                    if ($item) { $record.shellTarget=$item.ExtendedProperty('System.Link.TargetParsingPath') }
+                }
+            }
+            $shortcuts+=[pscustomobject]$record
             [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
         } catch { Write-Warning ('Cannot read shortcut: '+$file.FullName) }
     }
 }
 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
+if ($IncludeDesktop) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($namespace) }
 $software=[pscustomobject]@{capturedAt=(Get-Date).ToString('o');installed=$installed;startEntries=$startEntries;packages=$packages;shortcuts=$shortcuts}
 $software | ConvertTo-Json -Depth 6 | Out-File (Join-Path $OutputDirectory 'software.json') -Encoding utf8
 if($SoftwareOnly) {

@@ -1,4 +1,6 @@
+#include "caption-light.h"
 #include "adapter-api.h"
+#include "adapter-owner-watch.h"
 #include "pe-identity.h"
 #include "embedded-frame.h"
 #include <commctrl.h>
@@ -34,10 +36,11 @@ struct State {
     void *object{};
     DWORD thread{};
     HANDLE process{};
-    UINT_PTR timer{};
+    styler::AdapterOwnerWatch watch;
+    HANDLE peerLease{};
     bool changing{};
     unsigned paints{}, mask{}, commands{};
-    int pressed = -1;
+    int pressed = -1, hot = -1;
     HWND capture{};
     HRESULT paintError = S_OK;
 };
@@ -116,7 +119,7 @@ Match Find(HWND target) {
             if (Fn<HWND (*)(void *)>(0x42350)(static_cast<BYTE *>(object) + 0x38) != GetAncestor(w, GA_ROOT))
                 return TRUE;
             auto row = Rect(object, 0x354);
-            if (row.right - row.left < 300 || row.bottom - row.top < 20 || row.bottom - row.top > 100)
+            if (!styler::EmbeddedRowFits(row, GetDpiForWindow(w)))
                 return TRUE;
             // The original caption must have close, minimize and a maximize/restore
             // slot; fullscreen/overlay-only and incomplete trees decline this backend.
@@ -151,7 +154,8 @@ void LayoutHook(void *object) {
     if (!s)
         return;
     const auto row = Rect(object, 0x354);
-    const int unit = Scale(s, 20), left = Scale(s, 8), reserve = Scale(s, 84);
+    const int unit = Scale(s, styler::EmbeddedSlot), left = Scale(s, styler::EmbeddedLeading),
+              reserve = Scale(s, styler::EmbeddedInset);
     auto move = [&](size_t outer, int index) {
         auto &r = Rect(object, outer);
         if (IsRectEmpty(&r))
@@ -175,6 +179,13 @@ void LayoutHook(void *object) {
     Rect(object, 0x4d4) = {row.left, row.top, row.left + reserve, row.bottom};
     Rect(object, 0x4c4) = {row.right, row.top, row.right, row.bottom};
     if (s->core) {
+        constexpr size_t offsets[]{0x454, 0x3f4, 0x474, 0x414, 0x434};
+        for (int i = 0; i < 5; ++i) {
+            auto &slot = Rect(object, offsets[i]);
+            if (!IsRectEmpty(&slot))
+                SetPropW(s->core, styler::SlotProperties[std::min(i, 2)],
+                         HANDLE(UINT_PTR(MAKELONG(slot.left, slot.right))));
+        }
         SetPropW(s->core, styler::EmbeddedCaptionTopProperty, reinterpret_cast<HANDLE>(INT_PTR(row.top + 1)));
         SetPropW(s->core, styler::EmbeddedCaptionHeightProperty,
                  reinterpret_cast<HANDLE>(INT_PTR(row.bottom - row.top + 1)));
@@ -199,7 +210,9 @@ HRESULT PaintHook(void *object, IDCompositionSurface *surface, int control, int 
     if (!s || button < 0)
         return originalPaint(object, surface, control, bitmap, bounds, glyph);
     int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-    if (width < 1 || height < 1 || width > 512 || height > 256)
+    // Bound temporary storage without assuming a particular surface shape.
+    constexpr size_t pixelBudget = 512 * 256;
+    if (width <= 0 || height <= 0 || size_t(width) > pixelBudget / size_t(height))
         return originalPaint(object, surface, control, bitmap, bounds, glyph);
     Microsoft::WRL::ComPtr<IDXGISurface1> dxgi;
     POINT offset{};
@@ -221,23 +234,13 @@ HRESULT PaintHook(void *object, IDCompositionSurface *surface, int control, int 
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
         std::vector<DWORD> pixels(size_t(width) * height);
-        constexpr COLORREF colors[]{RGB(255, 95, 87), RGB(255, 189, 46), RGB(40, 200, 64)};
-        auto color = Enabled(s, button) ? colors[button] : RGB(128, 128, 128);
-        double radius = Scale(s, 12) / 2.0, cx = width / 2.0, cy = height / 2.0;
+        const bool hover = s->hot == button && (s->pressed < 0 || s->pressed == button);
+        const styler::light::Face face{unsigned(button), Enabled(s, button), GetForegroundWindow() == s->target,
+                                       hover, hover && s->pressed == button};
+        const double radius = (std::min)({Scale(s, 12), width, height}) / 2.0;
         for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++) {
-                int covered = 0;
-                for (int sy = 0; sy < 4; sy++)
-                    for (int sx = 0; sx < 4; sx++) {
-                        double dx = x + (sx + .5) / 4 - cx, dy = y + (sy + .5) / 4 - cy;
-                        if (dx * dx + dy * dy <= radius * radius)
-                            ++covered;
-                    }
-                DWORD alpha = (covered * 255 + 8) / 16;
-                pixels[size_t(y) * width + x] = (alpha << 24) | ((GetRValue(color) * alpha / 255) << 16) |
-                                                ((GetGValue(color) * alpha / 255) << 8) |
-                                                (GetBValue(color) * alpha / 255);
-            }
+            for (int x = 0; x < width; x++)
+                pixels[size_t(y) * width + x] = face.pixel(x + .5 - width / 2., y + .5 - height / 2., radius);
         if (!SetDIBitsToDevice(dc, offset.x, offset.y, width, height, 0, 0, 0, height, pixels.data(), &info,
                                DIB_RGB_COLORS))
             hr = HRESULT_FROM_WIN32(GetLastError() ? GetLastError() : ERROR_WRITE_FAULT);
@@ -327,7 +330,8 @@ bool BindInputs(State *s) {
 }
 void Release(State *s, bool destroyed = false) {
     s->changing = true;
-    KillTimer(s->target, s->timer);
+    s->watch.Stop();
+    RemovePropW(s->target, styler::AttachTimingProperty);
     RemoveWindowSubclass(s->target, Subclass, SubclassId);
     for (auto input : s->inputs)
         RemoveWindowSubclass(input, Subclass, SubclassId);
@@ -340,6 +344,9 @@ void Release(State *s, bool destroyed = false) {
     if (!destroyed)
         Reflow(s);
     if (s->core) {
+        styler::ReleasePartner(s->core, s->owner, s->peerLease);
+        for (auto key : styler::SlotProperties)
+            RemovePropW(s->core, key);
         RemovePropW(s->core, styler::EmbeddedCaptionTopProperty);
         RemovePropW(s->core, styler::EmbeddedCaptionHeightProperty);
     }
@@ -364,23 +371,32 @@ void Release(State *s, bool destroyed = false) {
 }
 RECT Lights(State *s) {
     auto row = Rect(s->object, 0x354);
-    return {0, row.top, Scale(s, 84), row.bottom};
+    return {0, row.top, Scale(s, styler::EmbeddedInset), row.bottom};
 }
 int Hit(State *s, POINT p) {
-    ScreenToClient(s->target, &p);
-    auto row = Lights(s);
-    if (p.y < row.top || p.y >= row.bottom)
-        return -1;
-    for (int i = 0; i < 3; i++)
-        if (p.x >= Scale(s, 8 + i * 20) && p.x < Scale(s, 28 + i * 20))
-            return i;
-    return -1;
+    return styler::EmbeddedHit(s->core, s->target, p);
 }
 LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
     auto s = reinterpret_cast<State *>(ref);
     // The framework changes its EXISTING input recipient between CoreWindow,
     // frame and title HWND while maximizing. Normalize only these three controls;
     // the original title procedure keeps all other hit tests and gestures.
+    if (m == WM_MOUSEMOVE || m == WM_MOUSELEAVE || (w == s->target && m == WM_ACTIVATE)) {
+        int hot = -1;
+        if (m == WM_MOUSEMOVE) {
+            POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(w, &pt);
+            hot = Hit(s, pt);
+            if (hot >= 0 && s->hot < 0) {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w};
+                TrackMouseEvent(&track);
+            }
+        }
+        if (s->hot != hot || m == WM_ACTIVATE) {
+            s->hot = hot;
+            InvalidateRect(s->target, nullptr, FALSE);
+        }
+    }
     if (m == WM_NCHITTEST && Hit(s, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) >= 0)
         return HTCLIENT;
     if (m == WM_LBUTTONDOWN || m == WM_NCLBUTTONDOWN || m == WM_LBUTTONDBLCLK) {
@@ -389,7 +405,8 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
             ClientToScreen(w, &p);
         int hit = Hit(s, p);
         if (hit >= 0 && Enabled(s, hit)) {
-            s->pressed = hit;
+            s->hot = s->pressed = hit;
+            InvalidateRect(s->target, nullptr, FALSE);
             s->capture = w;
             SetCapture(w);
             return 0;
@@ -401,15 +418,18 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
             ClientToScreen(w, &p);
         int action = s->pressed;
         s->pressed = -1;
+        InvalidateRect(s->target, nullptr, FALSE);
         s->capture = nullptr;
         if (GetCapture() == w)
             ReleaseCapture();
-        if (Hit(s, p) == action)
+        if (Hit(s, p) == action && Enabled(s, action))
             PostMessageW(s->target, styler::EmbeddedActionMessage(), action, 0);
         return 0;
     }
-    if (m == WM_CAPTURECHANGED || m == WM_CANCELMODE) {
+    if (s->pressed >= 0 && (m == WM_CAPTURECHANGED || m == WM_CANCELMODE ||
+                            (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE))) {
         s->pressed = -1;
+        InvalidateRect(s->target, nullptr, FALSE);
         s->capture = nullptr;
     }
     if (w == s->target) {
@@ -426,15 +446,15 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
                 ++s->commands;
                 constexpr UINT64 ids[]{11, 6, 7};
                 Fn<void (*)(void *, UINT64)>(0x5ca90)(object, ids[wp]);
-                if (auto live = Active(object))
-                    --live->commands;
+                if (auto live = Active(object); live && !--live->commands)
+                    live->watch.Resume();
             }
             return 0;
         }
         if (m == styler::QueryMessage())
             return !s->changing && s->mask == 7 && SUCCEEDED(s->paintError) ? styler::Acknowledged : 0;
         if (m == styler::DetachMessage()) {
-            if (reinterpret_cast<HWND>(wp) != s->owner)
+            if (reinterpret_cast<HWND>(wp) != s->owner || !s->watch.Matches(lp))
                 return 0;
             if (s->changing || s->commands)
                 return styler::TransitionBusy;
@@ -464,10 +484,10 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
                 return 0;
             }
         }
-        if (m == WM_TIMER && wp == s->timer) {
-            if (!IsWindow(s->owner) || WaitForSingleObject(s->process, 0) != WAIT_TIMEOUT ||
-                !styler::EmbeddedCore(s->core, s->target) || GetPropW(s->core, styler::OwnerProperty) != s->owner ||
-                reinterpret_cast<UINT_PTR>(GetPropW(s->core, styler::EmbeddedInsetProperty)) != 84)
+        if (s->watch.Take(m, wp, lp)) {
+            if (s->commands || s->changing)
+                s->watch.Defer();
+            else
                 Release(s);
             return 0;
         }
@@ -486,17 +506,17 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
     return DefSubclassProc(w, m, wp, lp);
 }
 } // namespace
-extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler::AdapterContextV1 *c) {
+extern "C" __declspec(dllexport) DWORD WINAPI MacdowsTitleLayoutProbeV1(const styler::AdapterContextV1 *c) {
     if (!styler::ValidContext(c))
         return ERROR_INVALID_PARAMETER;
     auto core = styler::FrameContent(c->window);
     return core && GetPropW(core, styler::OwnerProperty) == c->owner &&
-                   reinterpret_cast<UINT_PTR>(GetPropW(core, styler::EmbeddedInsetProperty)) == 84 &&
+                   reinterpret_cast<UINT_PTR>(GetPropW(core, styler::EmbeddedInsetProperty)) == styler::EmbeddedInset &&
                    Find(c->window).object
                ? ERROR_SUCCESS
                : ERROR_NOT_SUPPORTED;
 }
-extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const styler::AdapterContextV1 *c) {
+extern "C" __declspec(dllexport) DWORD WINAPI MacdowsTitleLayoutAttachV1(const styler::AdapterContextV1 *c) {
     if (!styler::ValidContext(c))
         return ERROR_INVALID_PARAMETER;
     auto match = Find(c->window);
@@ -510,6 +530,12 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const style
     s->thread = GetCurrentThreadId();
     s->changing = true;
     s->core = styler::FrameContent(c->window);
+    s->peerLease = GetPropW(s->core, styler::OwnerLeaseProperty);
+    if (!s->peerLease || GetPropW(s->core, styler::OwnerProperty) != s->owner ||
+        UINT_PTR(GetPropW(s->core, styler::EmbeddedInsetProperty)) != styler::EmbeddedInset) {
+        delete s;
+        return ERROR_NOT_SUPPORTED;
+    }
     DWORD pid{};
     GetWindowThreadProcessId(s->owner, &pid);
     s->process = OpenProcess(SYNCHRONIZE, FALSE, pid);
@@ -539,12 +565,14 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const style
     Reflow(s);
     s->changing = false;
     Debug("reflow", s->object, FAILED(s->paintError) ? s->paintError : HRESULT(s->mask));
-    if (s->mask != 7 || FAILED(s->paintError)) {
+    if (s->mask != 7 || FAILED(s->paintError) ||
+        !GetPropW(s->core, styler::SlotProperties[0]) || !GetPropW(s->core, styler::SlotProperties[1]) ||
+        !GetPropW(s->core, styler::SlotProperties[2])) {
         Release(s);
         return ERROR_NOT_SUPPORTED;
     }
-    s->timer = SetTimer(s->target, reinterpret_cast<UINT_PTR>(s), 750, nullptr);
-    if (!s->timer || !SetPropW(s->target, styler::OwnerProperty, s->owner) ||
+
+    if (!s->watch.Start(s->target, s->process, s->owner, false) || !SetPropW(s->target, styler::OwnerProperty, s->owner) ||
         !SetPropW(s->target, styler::InlineProperty, reinterpret_cast<HANDLE>(UINT_PTR(8))) ||
         !SetPropW(s->target, styler::AdapterProperty, reinterpret_cast<HANDLE>(c->adapterId))) {
         Release(s);

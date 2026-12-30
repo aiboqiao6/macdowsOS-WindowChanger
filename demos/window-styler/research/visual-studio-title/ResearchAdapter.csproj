@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);STYLER_NULLABLE_ANNOTATIONS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../managed-restore.cs" Link="ManagedRestore.cs" />
+    <Reference Include="Accessibility" Condition="'$(TargetFramework)'=='net48'" />
+    <Compile Include="../../wpf-native-caption.cs" Link="NativeCaptionAccess.cs" />
+    <Compile Include="LeadingTitleColumn.cs" />
+    <Compile Include="CaptionButtons.cs" />
+    <Compile Include="FloatingTitle.cs" />
+    <Compile Include="../../wpf-caption-suppression.cs" Link="CaptionPropertySuppression.cs" />
+    <Compile Include="../../wpf-light.cs" Link="WpfLight.cs" />
+    <Compile Include="ResearchEntry.cs" />
+  </ItemGroup>
+</Project>

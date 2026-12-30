@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0-windows;net48</TargetFrameworks>
+    <LangVersion>12</LangVersion>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);STYLER_NULLABLE_ANNOTATIONS</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="DocumentFixture.cs" />
+    <Compile Include="NativeDocument.cs" />
+    <Compile Include="../../winforms-title/DockedFrame.cs" Link="DockedFrame.cs" />
+    <Compile Include="../../wpf-native-caption.cs" Link="NativeCaptionAccess.cs" />
+    <Compile Include="../../winforms-title/TitleStrip.cs" Link="TitleStrip.cs" />
+    <Compile Include="../../winforms-title/FormsLight.cs" Link="FormsLight.cs" />
+    <Compile Include="../../winforms-title/DocumentTitle.cs" Link="DocumentTitle.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="Accessibility" />
+  </ItemGroup>
+</Project>

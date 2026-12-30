@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0 }
+  .titlebar { display:grid; grid-template-columns:auto max-content; height:36px; position:fixed;
+              inset-block-start:0; inset-inline:0; background:#e8e8e8; user-select:none }
+  .controls { display:flex }
+  .controls button { width:36px }
+  svg { width:12px; height:12px }
+  main { padding-block-start:48px }
+</style>
+<div id="slot">
+  <header class="titlebar">
+    <div data-tauri-drag-region>Test window</div>
+    <div class="controls">
+      <button id="titlebar-minimize" title="Minimize"><svg><path d="M0 5h12v2H0z"/></svg></button>
+      <button id="titlebar-maximize" title="Maximize"><svg><rect width="12" height="12"/></svg></button>
+      <button id="titlebar-close" title="Close"><svg><circle cx="6" cy="6" r="5"/></svg></button>
+    </div>
+  </header>
+</div>
+<main><input value="Keep"><button id="help">Help</button></main>
+<script type="module" src="./check.js"></script>

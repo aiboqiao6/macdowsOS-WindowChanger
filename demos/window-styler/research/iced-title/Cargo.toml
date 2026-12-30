@@ -1,0 +1,19 @@
+[package]
+name = "iced-title-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "iced-title-check"
+path = "main.rs"
+
+[dependencies]
+iced = { version = "=0.10.0", default-features = false, features = ["advanced"] }
+iced_widget = "=0.1.3"
+iced_core = "=0.10.0"
+iced_winit = "=0.10.0"
+iced_renderer = "=0.1.0"
+iced_tiny_skia = "=0.1.0"
+winit = "=0.28.6"
+raw-window-handle = "=0.5.2"

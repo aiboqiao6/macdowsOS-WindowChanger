@@ -22,8 +22,15 @@ class Reader:
   pid=W.DWORD();u.GetWindowThreadProcessId(hwnd,C.byref(pid));self.pid=pid.value
   self.h=k.OpenProcess(0x410,False,self.pid)
   if not self.h:raise C.WinError(C.get_last_error())
-  self.modules=[];snapshot=k.CreateToolhelp32Snapshot(0x18,self.pid)
-  if snapshot==C.c_void_p(-1).value:raise C.WinError(C.get_last_error())
+  self.modules=[]
+  # The loader can change the module list during the initial snapshot.
+  for attempt in range(3):
+   snapshot=k.CreateToolhelp32Snapshot(0x18,self.pid)
+   if snapshot!=C.c_void_p(-1).value:break
+   error=C.get_last_error()
+   if error!=24 or attempt==2:  # ERROR_BAD_LENGTH
+    k.CloseHandle(self.h)
+    raise C.WinError(error)
   entry=Module();entry.size=C.sizeof(entry)
   if k.Module32FirstW(snapshot,C.byref(entry)):
    while True:

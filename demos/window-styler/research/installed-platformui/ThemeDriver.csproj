@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Private test build only. The original adapter sources are linked unchanged. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);STYLER_NULLABLE_ANNOTATIONS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../managed-restore.cs" Link="ManagedRestore.cs" />
+    <Reference Include="Accessibility" Condition="'$(TargetFramework)'=='net48'" />
+    <Compile Include="../../wpf-native-caption.cs" Link="NativeCaptionAccess.cs" />
+    <Compile Include="../visual-studio-title/LeadingTitleColumn.cs;../visual-studio-title/CaptionButtons.cs;../visual-studio-title/FloatingTitle.cs;../visual-studio-title/ResearchEntry.cs;../../wpf-caption-suppression.cs;../../wpf-light.cs" />
+    <Compile Include="ThemeDriver.cs" />
+    <Reference Include="Microsoft.VisualStudio.Interop" HintPath="$(TestInterop)" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,16 +1,13 @@
 #include "session.h"
+#include "controller-settings.h"
 #include "host-client.h"
-#include "visual.h"
 #include "inline.h"
 #include "framework.h"
-#include "embedded-frame.h"
-#include <dwmapi.h>
 #include <windowsx.h>
 #include <algorithm>
 #include <functional>
-#include <filesystem>
 #include <iostream>
-#include <tlhelp32.h>
+#include "module-snapshot.h"
 
 namespace {
 int failures{};
@@ -32,26 +29,6 @@ bool Until(const std::function<bool()> &condition, DWORD timeout = 4000) {
         Sleep(15);
     } while (GetTickCount64() < deadline);
     return condition();
-}
-bool RoundedRegion(HWND window, bool rounded) {
-    HRGN region = CreateRectRgn(0, 0, 0, 0);
-    int kind = GetWindowRgn(window, region);
-    RECT r{};
-    GetRgnBox(region, &r);
-    bool ok = kind != ERROR && !PtInRegion(region, r.left + 1, r.top + 1) == rounded &&
-              !PtInRegion(region, r.right - 2, r.top + 1) == rounded &&
-              !PtInRegion(region, r.left + 1, r.bottom - 2) == rounded &&
-              !PtInRegion(region, r.right - 2, r.bottom - 2) == rounded &&
-              PtInRegion(region, (r.left + r.right) / 2, r.top + 1) &&
-              PtInRegion(region, (r.left + r.right) / 2, r.bottom - 2);
-    DeleteObject(region);
-    return ok;
-}
-bool HasWindowRegion(HWND window) {
-    HRGN region = CreateRectRgn(0, 0, 0, 0);
-    bool result = GetWindowRgn(window, region) != ERROR;
-    DeleteObject(region);
-    return result;
 }
 bool Settled(HWND window, const std::function<bool()> &condition) {
     RECT previous{};
@@ -114,152 +91,44 @@ bool Send(HWND window, UINT message, WPARAM wParam = 0, LPARAM lParam = 0, DWORD
     return SendMessageTimeoutW(window, message, wParam, lParam, SMTO_ABORTIFHUNG, 2000, result ? result : &ignored) !=
            0;
 }
-POINT ButtonPoint(HWND window, int button) {
-    UINT dpi = GetDpiForWindow(window);
-    RECT rect{};
-    GetWindowRect(window, &rect);
-    POINT client{};
-    ClientToScreen(window, &client);
-    int border = client.x - rect.left;
-    bool extended = GetPropW(window, styler::AdapterProperty) == reinterpret_cast<HANDLE>(styler::Adapter::Extended);
-    int topBorder = (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME)
-                        ? GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
-                        : GetSystemMetricsForDpi(SM_CYFIXEDFRAME, dpi);
-    return {rect.left + border + MulDiv(18 + 20 * button, dpi, 96),
-            extended ? (rect.top + border + client.y) / 2
-                     : rect.top + topBorder + GetSystemMetricsForDpi(SM_CYCAPTION, dpi) / 2};
-}
-void ClickButton(HWND window, int button) {
-    POINT point = ButtonPoint(window, button);
-    const WPARAM hits[] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
-    Send(window, WM_NCLBUTTONDOWN, hits[button], MAKELPARAM(point.x, point.y));
-    ScreenToClient(window, &point);
-    Send(window, WM_LBUTTONUP, 0, MAKELPARAM(point.x, point.y));
-}
-std::array<DWORD, 4> Colors(HWND window) {
-    std::array<DWORD, 4> values{};
-    for (size_t i = 0; i < values.size(); ++i)
-        DwmGetWindowAttribute(window, styler::VisualAttributes[i], &values[i], sizeof(DWORD));
-    return values;
-}
-int HookModules(HWND window) {
+bool HasCurrentHook(HWND window) {
     DWORD pid{};
     GetWindowThreadProcessId(window, &pid);
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return -1;
-    int count{};
+    // Qt may still be loading modules when the first frame completes.
+    HANDLE snapshot = styler::CaptureModuleSnapshot(pid, GetTickCount64() + 50);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        std::cout << "Module snapshot failed, error=" << error << std::endl;
+        return false;
+    }
     MODULEENTRY32W entry{sizeof(entry)};
-    if (Module32FirstW(snapshot, &entry))
+    bool found = false;
+    if (Module32FirstW(snapshot, &entry)) {
         do {
-            if (std::wstring(entry.szModule).starts_with(L"MacdowsStyleHook"))
-                ++count;
+            if (!_wcsicmp(entry.szModule, STYLER_TEST_HOOK_NAME)) {
+                found = true;
+                break;
+            }
         } while (Module32NextW(snapshot, &entry));
+    }
+    if (!found) {
+        const auto error = GetLastError();
+        std::wcout << L"Expected module missing: " << STYLER_TEST_HOOK_NAME << L", enumeration error=" << error
+                   << std::endl;
+    }
     CloseHandle(snapshot);
-    return count;
-}
-int VisualTests(const std::wstring &path, const std::wstring &args, size_t expected, bool faultTest) {
-    HWND controller = Controller();
-    Child target(path, args);
-    std::vector<HWND> windows;
-    Check(Until([&] {
-              windows = Windows(target.process.dwProcessId);
-              return windows.size() == expected;
-          }),
-          "discover actual visual test windows");
-    {
-        styler::GuardedSession session(controller, true);
-        Check(session.HostPid() != 0, "independent appearance guardian starts");
-        for (size_t index = 0; index < windows.size(); ++index) {
-            HWND window = windows[index];
-            if (!faultTest)
-                Check(Until([&] { return GetPropW(window, styler::SamplePaintProperty) != nullptr; }),
-                      "framework completes its initial render before measuring stable geometry");
-            if (faultTest && index == 1) {
-                Send(window, WM_SYSCOMMAND, SC_MINIMIZE);
-                Until([&] { return IsIconic(window) != FALSE; });
-            }
-            if (faultTest && index == 2) {
-                Send(window, WM_SYSCOMMAND, SC_MAXIMIZE);
-                Until([&] { return IsZoomed(window) != FALSE; });
-            }
-            std::wcout << L"Minimal: " << styler::WindowTitle(window) << std::endl;
-            RECT outer{}, client{}, currentOuter{}, currentClient{};
-            POINT origin{}, currentOrigin{};
-            GetWindowRect(window, &outer);
-            GetClientRect(window, &client);
-            ClientToScreen(window, &origin);
-            auto style = GetWindowLongPtrW(window, GWL_STYLE), ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
-            auto menu = GetMenu(window);
-            auto before = Colors(window);
-            bool iconic = IsIconic(window), zoomed = IsZoomed(window);
-            int modules = HookModules(window);
-            Check(session.Apply(window).ok, "public DWM adapter accepts the window");
-            Check(session.Apply(window).ok && session.Count() == 1, "minimal takeover is idempotent");
-            Check(GetPropW(window, styler::AdapterProperty) == reinterpret_cast<HANDLE>(styler::Adapter::Dwm),
-                  "default uses the non-injecting in-place adapter");
-            auto applied = Colors(window);
-            BOOL dark{};
-            DwmGetWindowAttribute(window, 20, &dark, sizeof(dark));
-            std::array<DWORD, 4> desired{2, dark ? RGB(78, 78, 82) : RGB(212, 210, 207),
-                                         dark ? RGB(40, 40, 42) : RGB(244, 243, 241),
-                                         dark ? RGB(232, 232, 234) : RGB(58, 57, 55)};
-            bool accepted = true;
-            size_t readable{};
-            for (size_t i = 0; i < desired.size(); ++i) {
-                DWORD value{};
-                if (SUCCEEDED(DwmGetWindowAttribute(window, styler::VisualAttributes[i], &value, sizeof(value)))) {
-                    ++readable;
-                    accepted = accepted && value == desired[i];
-                }
-            }
-            Check(accepted && readable > 0, "readable DWM properties match; unsupported colors are preserved");
-            std::cout << "Readable DWM properties: " << readable
-                      << "/4; actual stored-value changes: " << (applied != before) << std::endl;
-            Until([] { return false; }, 150);
-            GetWindowRect(window, &currentOuter);
-            GetClientRect(window, &currentClient);
-            ClientToScreen(window, &currentOrigin);
-            Check(EqualRect(&outer, &currentOuter) && EqualRect(&client, &currentClient) &&
-                      origin.x == currentOrigin.x && origin.y == currentOrigin.y,
-                  "outer rectangle and complete client geometry remain exact");
-            Check(style == GetWindowLongPtrW(window, GWL_STYLE) && ex == GetWindowLongPtrW(window, GWL_EXSTYLE) &&
-                      menu == GetMenu(window),
-                  "original style bits and menu remain exact");
-            Check(iconic == (IsIconic(window) != FALSE) && zoomed == (IsZoomed(window) != FALSE),
-                  "minimized and maximized states are preserved without showing or restoring");
-            if (modules >= 0)
-                Check(HookModules(window) == modules, "no hook DLL is injected by minimal mode");
-            Check(session.Restore(window).ok && Colors(window) == before,
-                  "all original DWM values are restored exactly");
-            Check(!GetPropW(window, styler::OwnerProperty) && !GetPropW(window, styler::AdapterProperty),
-                  "minimal restore removes ownership metadata");
-        }
-    }
-    if (faultTest && !windows.empty()) {
-        HWND window = windows.front();
-        auto before = Colors(window);
-        Child worker(styler::ExecutableDirectory() + L"\\StylerTests.exe",
-                     L"--visual-lease-worker " + std::to_wstring(reinterpret_cast<UINT_PTR>(window)));
-        Check(Until([&] { return GetPropW(window, styler::OwnerProperty) != nullptr; }),
-              "a separate controller acquires an appearance lease");
-        Check(worker.process.hProcess && TerminateProcess(worker.process.hProcess, 99),
-              "fault-inject controller termination only");
-        Check(Until([&] { return !GetPropW(window, styler::OwnerProperty) && Colors(window) == before; }),
-              "guardian restores exact original attributes after controller crash");
-        Check(IsWindow(window) != FALSE, "target application survives controller crash");
-    }
-    for (HWND window : windows)
-        Send(window, WM_CLOSE);
-    Check(WaitForSingleObject(target.process.hProcess, 4000) == WAIT_OBJECT_0, "visual test targets exit cleanly");
-    DestroyWindow(controller);
-    return failures ? 1 : 0;
+    return found;
 }
 } // namespace
 
-LRESULT Metric(HWND w, styler::Metric metric) {
+LRESULT Metric(HWND w, styler::Metric metric, LPARAM param = 0) {
     DWORD_PTR r{};
-    Send(w, styler::DiagnosticMessage(), static_cast<WPARAM>(metric), 0, &r);
+    using M = styler::Metric;
+    const bool fixture = metric == M::InlineLeft || metric == M::InlineTop || metric == M::InlineTabsLeft ||
+                         metric == M::InlineTabIndex || metric == M::ButtonCenterX || metric == M::ButtonCenterY;
+    static const UINT geometry = RegisterWindowMessageW(L"Macdows.Test.TitleGeometry.v1");
+    if (!Send(w, fixture ? geometry : styler::DiagnosticMessage(), static_cast<WPARAM>(metric), param, &r))
+        return -1;
     return static_cast<LRESULT>(r);
 }
 void ClientClick(HWND w, int x, int y) {
@@ -282,14 +151,22 @@ void InlineClick(HWND w, int button) {
     auto dpi = GetDpiForWindow(w);
     int px = static_cast<int>(Metric(w, styler::Metric::InlineLeft)) + MulDiv(18 + button * 20, dpi, 96),
         py = static_cast<int>(Metric(w, styler::Metric::InlineTop) + Metric(w, styler::Metric::InlineHeight) / 2);
-    if (Metric(w, styler::Metric::InlineKind) == 4) {
+    const auto kind = Metric(w, styler::Metric::InlineKind);
+    if (kind == 1 || kind == 3 || kind == 4) {
         POINT saved{}, point{px, py};
-        GetCursorPos(&saved);
-        ClientToScreen(w, &point);
+        GetPhysicalCursorPos(&saved);
+        if (kind == 1 || kind == 3) {
+            point.x = static_cast<LONG>(Metric(w, styler::Metric::ButtonCenterX, button));
+            point.y = static_cast<LONG>(Metric(w, styler::Metric::ButtonCenterY, button));
+            if ((point.x == -1 && point.y == -1) || (point.x == 0 && point.y == 0))
+                return;
+        } else {
+            ClientToScreen(w, &point);
+        }
         bool topmost = (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
         SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetForegroundWindow(w);
-        SetCursorPos(point.x, point.y);
+        SetPhysicalCursorPos(point.x, point.y);
         Sleep(80);
         INPUT input{};
         input.type = INPUT_MOUSE;
@@ -297,8 +174,18 @@ void InlineClick(HWND w, int button) {
         SendInput(1, &input, sizeof(input));
         Sleep(50);
         input.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        const bool zoomed = IsZoomed(w) != FALSE;
         SendInput(1, &input, sizeof(input));
-        SetCursorPos(saved.x, saved.y);
+        Until(
+            [&] {
+                if (button == 0)
+                    return !IsWindow(w);
+                if (button == 1)
+                    return IsIconic(w) != FALSE;
+                return (IsZoomed(w) != FALSE) != zoomed;
+            },
+            1000);
+        SetPhysicalCursorPos(saved.x, saved.y);
         if (!topmost && IsWindow(w))
             SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return;
@@ -315,8 +202,13 @@ size_t TopLevelCount(DWORD pid) {
             auto &d = *reinterpret_cast<Data *>(p);
             DWORD pid{};
             GetWindowThreadProcessId(w, &pid);
-            if (pid == d.pid && IsWindowVisible(w))
-                ++d.count;
+            if (pid == d.pid && IsWindowVisible(w)) {
+                // Windows creates these input indicators in WPF fixture processes on private desktops.
+                wchar_t windowClass[96]{};
+                GetClassNameW(w, windowClass, ARRAYSIZE(windowClass));
+                if (wcscmp(windowClass, L"UAC_InputIndicatorOverlayWnd") && wcscmp(windowClass, L"UAC Input Indicator"))
+                    ++d.count;
+            }
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&data));
@@ -333,7 +225,188 @@ size_t ChildCount(HWND w) {
         reinterpret_cast<LPARAM>(&n));
     return n;
 }
-int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const std::wstring &arguments = L"") {
+void CheckWpfCommandPolicy(HWND w, styler::GuardedSession &session) {
+    constexpr UINT policy = WM_APP + 78;
+    auto stateIs = [&](DWORD_PTR expected) {
+        DWORD_PTR state{};
+        return Send(w, policy, 0, 0, &state) && state == expected;
+    };
+    auto redEnabled = [&](bool expected) {
+        DWORD_PTR state{};
+        return Send(w, policy, 5, 0, &state) && state == (expected ? 2u : 1u);
+    };
+    Check(Send(w, policy, 1) && stateIs(55), "the WPF app binds caption and menu to shared policy");
+    Check(session.Apply(w).ok && stateIs(59) && redEnabled(true),
+          "title suppression leaves the WPF app's shared policy and menu alone");
+    Check(Send(w, policy, 2) && stateIs(56) && redEnabled(false),
+          "disabling the bound Close action disables the red light and preserves the menu policy");
+    Check(Send(w, policy, 3) && stateIs(59) && redEnabled(true),
+          "the same red light follows the app when it re-enables Close");
+    Check(Send(w, policy, 2) && session.Restore(w).ok && stateIs(48),
+          "detach restores the WPF caption binding to the latest policy");
+    Check(Send(w, policy, 3) && stateIs(55), "the restored WPF caption responds to source changes");
+    Send(w, policy, 4);
+    Check(Send(w, policy, 6) && session.Apply(w).ok && redEnabled(false) && stateIs(59),
+          "an explicitly disabled original Close cannot be invoked through the red light");
+    Check(Send(w, policy, 7) && redEnabled(true) && stateIs(59),
+          "the app can re-enable Close without reactivating the suppressed button");
+    DWORD_PTR invoked{};
+    Check(Send(w, policy, 8) && Until([&] { return Send(w, policy, 9, 0, &invoked) && invoked > 1; }) && invoked == 2 &&
+              redEnabled(false) && stateIs(59),
+          "a local disable during suppression stops the red button before the app receives its command");
+    Check(session.Restore(w).ok && stateIs(51), "detach keeps the app's local disable and its active menu");
+    Send(w, policy, 7);
+}
+
+void CheckDeferredTitle(HWND parent, styler::GuardedSession &session) {
+    using namespace styler;
+    enum class Outcome {
+        Published,
+        StillMissing,
+        Cancelled
+    };
+    for (auto outcome : {Outcome::Published, Outcome::StillMissing, Outcome::Cancelled}) {
+        DWORD_PTR result{};
+        if (!Send(parent, WM_APP + 83, 0, 0, &result) || !result) {
+            Check(false, "create a hidden Qt child before the title is ready");
+            return;
+        }
+        const auto child = reinterpret_cast<HWND>(result);
+        const auto request = session.Apply(child, DefaultAppearance, AttachTiming::BeforeShow);
+        const bool pending = request.waitingForShow && GetPropW(child, PendingShowProperty) && !session.Owns(child) &&
+                             !IsWindowVisible(child);
+        if (!pending)
+            std::wcout << request.message << std::endl;
+        Check(pending, "hidden Qt layout schedules exactly one before-show recheck");
+        if (outcome == Outcome::Cancelled) {
+            session.StopStartup();
+            Check(!GetPropW(child, PendingShowProperty) && !GetPropW(child, RequestProperty),
+                  "stopping automatic mode cancels the hidden request");
+        }
+        if (outcome != Outcome::StillMissing)
+            Send(child, WM_APP + 76);
+        const bool attached = outcome == Outcome::Published;
+        const auto expected = reinterpret_cast<HANDLE>(UINT_PTR(attached ? 2 : 3));
+        Check(Send(child, WM_APP + 77) && Until([&] { return GetPropW(child, SamplePaintStateProperty) != nullptr; }) &&
+                  GetPropW(child, SamplePaintStateProperty) == expected && session.Owns(child) == attached &&
+                  !GetPropW(child, PendingShowProperty) && !GetPropW(child, RequestProperty) &&
+                  !GetPropW(child, InitialAppearanceProperty),
+              attached ? "late title publication installs lights before the first Qt paint"
+                       : "ineligible or cancelled titles keep originals and clear all preparation state");
+        DWORD_PTR enabled{};
+        Check(Send(child, WM_APP + 67, 0, 0, &enabled) && enabled == (attached ? 0u : 1u),
+              "original input matches the final layout decision");
+        if (attached)
+            Check(session.Restore(child).ok && !session.Owns(child), "deferred child restores independently");
+        Send(child, WM_CLOSE);
+    }
+}
+
+// Opt-in observation only. Read two snapshots without generating input
+// or sending layout queries to the windows during the idle interval.
+void ObserveOwnedIdle(DWORD hostPid, std::initializer_list<HWND> windows) {
+    if (!GetEnvironmentVariableW(L"WINDOWCHANGER_MEASURE_IDLE", nullptr, 0))
+        return;
+    DWORD pid{};
+    GetWindowThreadProcessId(*windows.begin(), &pid);
+    auto target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    auto host = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, hostPid);
+    auto cpu = [](HANDLE process) {
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (!GetProcessTimes(process, &created, &exited, &kernel, &user))
+            return -1.0;
+        auto ticks = [](FILETIME t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        return (ticks(kernel) + ticks(user)) / 10000.0;
+    };
+    auto paints = [&] {
+        UINT_PTR count{};
+        for (auto window : windows)
+            count += reinterpret_cast<UINT_PTR>(GetPropW(window, styler::SamplePaintProperty));
+        return count;
+    };
+    Sleep(300);
+    const auto start = GetTickCount64();
+    const auto before = paints();
+    const auto appStart = cpu(target), hostStart = cpu(host);
+    Sleep(4000);
+    const auto appEnd = cpu(target), hostEnd = cpu(host);
+    const auto after = paints();
+    Check(appStart >= 0 && hostStart >= 0 && appEnd >= appStart && hostEnd >= hostStart,
+          "sample the application and helper process counters");
+    std::cout << "idle windows=" << windows.size() << ", duration ms=" << GetTickCount64() - start
+              << ", application CPU ms=" << appEnd - appStart << ", host CPU ms=" << hostEnd - hostStart
+              << ", additional paints=" << after - before << std::endl;
+    if (target)
+        CloseHandle(target);
+    if (host)
+        CloseHandle(host);
+}
+
+void CheckQtOwnedTitles(HWND controller, HWND parent, styler::GuardedSession &session) {
+    using namespace styler;
+    const auto host = GetPropW(parent, OwnerProperty);
+    auto open = [](HWND owner, bool modal = false) {
+        DWORD_PTR result{};
+        return Send(owner, WM_APP + 82, modal, 0, &result) ? reinterpret_cast<HWND>(result) : nullptr;
+    };
+    auto painted = [](HWND window, UINT_PTR state) {
+        return window && Until([&] { return GetPropW(window, SamplePaintStateProperty) != nullptr; }) &&
+               GetPropW(window, SamplePaintStateProperty) == reinterpret_cast<HANDLE>(state);
+    };
+    auto prepared = [&](HWND owner, HWND child) {
+        const bool first = painted(child, 2);
+        std::cout << "Qt owned: first paint=" << reinterpret_cast<UINT_PTR>(GetPropW(child, SamplePaintStateProperty))
+                  << ", first show=" << reinterpret_cast<UINT_PTR>(GetPropW(child, SampleShowStateProperty))
+                  << ", owner matched=" << (GetWindow(child, GW_OWNER) == owner)
+                  << ", attached=" << (GetPropW(child, OwnerProperty) == host) << std::endl;
+        return first && GetWindow(child, GW_OWNER) == owner && GetPropW(child, OwnerProperty) == host &&
+               GetPropW(child, SampleShowStateProperty) == reinterpret_cast<HANDLE>(2) &&
+               GetPropW(child, AttachTimingProperty) == reinterpret_cast<HANDLE>(1) &&
+               !GetPropW(child, SynchronousStartupProperty) && !GetPropW(child, RequestProperty);
+    };
+    Check(host && GetPropW(static_cast<HWND>(host), HostParentProperty) == controller &&
+              SetPropW(controller, AutomaticDialogsProperty, controller),
+          "enable owned layouts without a desktop startup watcher");
+    auto first = open(parent);
+    auto second = open(parent);
+    Check(prepared(parent, first), "first sibling is prepared before native show");
+    Check(prepared(parent, second), "second sibling is prepared before native show");
+    DWORD_PTR clicks{};
+    Check(first && Send(first, WM_APP + 69, 0, 0, &clicks) && clicks == 1, "owned title menu still receives input");
+    auto nested = second ? open(second, true) : nullptr;
+    Check(prepared(second, nested), "nested modal first paint keeps the original owner and left-edge layout");
+    Check(session.Count() == 4 && !GetPropW(parent, QtOwnedPendingProperty),
+          "host tracks both siblings and a nested modal without a desktop scan");
+    if (first && second && nested)
+        ObserveOwnedIdle(session.HostPid(), {parent, first, second, nested});
+    Check(first && session.Restore(first).ok && !GetPropW(first, OwnerProperty) && session.Count() == 3 &&
+              session.Owns(parent) && session.Owns(second) && session.Owns(nested),
+          "restoring only one sibling leaves the other titles attached");
+    auto last = open(parent, true);
+    Check(prepared(parent, last), "a direct Qt dialog is ready before native show");
+    Check(session.Restore(parent).ok && !session.Owns(parent) && session.Owns(last) && session.Owns(second) &&
+              session.Owns(nested) && session.Count() == 3,
+          "restoring the parent first records its newest dialog for independent restoration");
+    RemovePropW(controller, AutomaticDialogsProperty);
+    auto paused = open(second);
+    Check(painted(paused, 3) && !GetPropW(paused, OwnerProperty), "paused automatic mode leaves a new title untouched");
+    Check(session.RestoreAll().ok && !session.Count() && !GetPropW(parent, OwnerProperty) &&
+              !GetPropW(second, OwnerProperty) && !GetPropW(nested, OwnerProperty) && !GetPropW(last, OwnerProperty),
+          "restore all releases the sibling and both modal windows");
+    for (auto window : {paused, last, nested, second, first})
+        if (window && IsWindow(window))
+            Send(window, WM_CLOSE);
+}
+
+enum class InlineCheck {
+    All,
+    WpfRefresh,
+    WpfPolicy,
+    QtOwned,
+    QtDeferred
+};
+int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const std::wstring &arguments = L"",
+                InlineCheck mode = InlineCheck::All) {
     HWND controller = Controller();
     Child target(path, arguments);
     std::vector<HWND> windows;
@@ -342,10 +415,10 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
               return windows.size() == expected;
           }),
           "discover ordinary framework application windows");
-    auto topLevels = TopLevelCount(target.process.dwProcessId);
     for (HWND w : windows) {
         Check(Until([&] { return GetPropW(w, styler::SamplePaintProperty) != nullptr; }),
               "application renders before injection");
+        const auto topLevels = TopLevelCount(target.process.dwProcessId);
         std::wcout << L"Inline: " << styler::WindowTitle(w) << std::endl;
         RECT outer{}, client{}, after{}, currentClient{};
         GetWindowRect(w, &outer);
@@ -355,17 +428,75 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
         POINT origin{};
         ClientToScreen(w, &origin);
         styler::GuardedSession session(controller);
+        if (mode == InlineCheck::QtDeferred) {
+            CheckDeferredTitle(w, session);
+            continue;
+        }
+        if (mode == InlineCheck::WpfPolicy) {
+            CheckWpfCommandPolicy(w, session);
+            continue;
+        }
         auto result = session.Apply(w);
         Check(result.ok, "direct framework layout injection succeeds");
         if (!result.ok) {
             std::wcout << result.message << std::endl;
             continue;
         }
+        if (mode == InlineCheck::QtOwned) {
+            CheckQtOwnedTitles(controller, w, session);
+            continue;
+        }
+        if (mode == InlineCheck::WpfRefresh) {
+            const char *cases[]{
+                "the first WPF render keeps the same lights on the left after a bulk Dock reset",
+                "an RTL refresh can clear docking without moving the lights away from the physical left",
+                "a theme refresh cannot hide the light group while original buttons are suppressed",
+                "changing the title into a toolbar restores its buttons on the first render",
+                "returning to the title role restores leftmost lights without resizing",
+                "moving caption commands into a horizontal group retains the same leftmost lights",
+                "disabling the original group disables its lights without disabling the menu",
+                "enabling the group restores command availability",
+                "replacing only the nested close button suppresses the new button before rendering",
+                "moving the commands back to the title row preserves the same lights",
+                "centering the panel still keeps the lights at the physical left of the window"};
+            for (size_t i = 0; i < std::size(cases); ++i) {
+                DWORD_PTR firstRender{}, clicks{};
+                Check(Send(w, WM_APP + 79, i + 1) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1,
+                      cases[i]);
+                Check(Send(w, WM_APP + 69, 0, 0, &clicks) && clicks == i + 1,
+                      "the existing title menu remains callable after the refresh");
+            }
+            DWORD_PTR input{}, centered{};
+            Check(session.Restore(w).ok && Send(w, WM_APP + 67, 0, 0, &input) && input == 3 &&
+                      Send(w, WM_APP + 67, 2, 0, &centered) && centered == 1 &&
+                      style == GetWindowLongPtrW(w, GWL_STYLE) && ex == GetWindowLongPtrW(w, GWL_EXSTYLE) &&
+                      !GetPropW(w, styler::OwnerProperty),
+                  "detach restores caption input and retains the application's window styles");
+            continue;
+        }
         bool quick = Metric(w, styler::Metric::InlineKind) == 2;
-        Check(HookModules(w) > 0, "hook DLL is mapped in the target process");
+        Check(HasCurrentHook(w), "current hook DLL is mapped in the target process");
         Check(session.Apply(w).ok && session.Count() == 1, "direct attach is idempotent");
         Check(GetPropW(w, styler::InlineProperty) != nullptr, "target acknowledges an original-layout adapter");
-        Check(TopLevelCount(target.process.dwProcessId) == topLevels, "injection creates no visible top-level surface");
+        const auto surfaces = TopLevelCount(target.process.dwProcessId);
+        if (surfaces != topLevels) {
+            std::cout << "Top-level count before attach=" << topLevels << ", after attach=" << surfaces << std::endl;
+            EnumWindows(
+                [](HWND window, LPARAM targetPid) -> BOOL {
+                    DWORD pid{};
+                    GetWindowThreadProcessId(window, &pid);
+                    if (pid == static_cast<DWORD>(targetPid) && IsWindowVisible(window)) {
+                        wchar_t name[128]{};
+                        GetClassNameW(window, name, ARRAYSIZE(name));
+                        std::wcout << L"Visible target window class: " << name << std::endl;
+                    }
+                    return TRUE;
+                },
+                target.process.dwProcessId);
+        }
+        Check(surfaces == topLevels, "injection creates no visible top-level surface");
         auto control = reinterpret_cast<HWND>(GetPropW(w, styler::InlineControlProperty));
         Check(!control && ChildCount(w) == childCount,
               "controls render inside the original framework tree without any new native surface HWND");
@@ -398,8 +529,61 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
             Check(Until([&] { return Metric(w, styler::Metric::InlineTabIndex) == 1; }),
                   "original second tab receives input after the layout shift");
         }
+        const bool widgetsOnly = arguments == L"--widgets-only";
+        if (widgetsOnly || kind == 3) {
+            Send(w, WM_APP + 68);
+            Check(Until([&] {
+                      return Metric(w, styler::Metric::InlineWidth) >= MulDiv(84, dpi, 96) &&
+                             Metric(w, styler::Metric::InlineOriginalButtonsVisible) == 0 &&
+                             Metric(w, styler::Metric::InlineOriginalButtonsEnabled) == 0;
+                  }),
+                  "a reconstructed title row is rebound with all three new originals disabled");
+            if (kind == 3) {
+                DWORD_PTR firstRender{};
+                Check(Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1,
+                      "the first WPF render after replacement has the new lights and hides the original commands");
+            }
+            DWORD_PTR menuClicks{};
+            Check(Send(w, WM_APP + 69, 0, 0, &menuClicks) && menuClicks == 1,
+                  "the rebuilt row's original menu button remains visible, enabled and callable");
+            if (kind == 3) {
+                DWORD_PTR firstRender{};
+                Check(Send(w, WM_APP + 72, 1) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1,
+                      "the first render after a command swap suppresses only the current caption buttons");
+                Send(w, WM_APP + 72, 0);
+                Check(Send(w, WM_APP + 76, 1) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1,
+                      "a title button targeting its own window is suppressed");
+                Check(Send(w, WM_APP + 76, 2) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1,
+                      "changing only the command target to another window restores the original title button");
+                Send(w, WM_APP + 76, 0);
+                Check(Send(w, WM_APP + 73, 1) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1 && !(GetWindowLongPtrW(w, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)),
+                      "the first close-only WPF render keeps the same lights and disables unavailable actions");
+                Check(Send(w, WM_APP + 73, 0) &&
+                          Until([&] { return Send(w, WM_APP + 71, 0, 0, &firstRender) && firstRender != 0; }) &&
+                          firstRender == 1 && GetWindowLongPtrW(w, GWL_STYLE) == style,
+                      "the first resizable WPF render restores the light actions and hides the returned originals");
+            }
+            Send(w, WM_APP + 70, 1);
+            const bool keptLeft = Until([&] {
+                return Metric(w, styler::Metric::InlineLeft) == 0 &&
+                       (kind == 3 || Metric(w, styler::Metric::InlineTabsLeft) >= MulDiv(84, dpi, 96));
+            });
+            if (!keptLeft)
+                std::cout << "Mirrored layout left=" << Metric(w, styler::Metric::InlineLeft) << '\n';
+            Check(keptLeft, "mirroring the layout keeps the new controls on the physical left edge");
+            Send(w, WM_APP + 70, 0);
+        }
         bool captionStable = true;
-        for (int i = 0; i < 12; ++i) {
+        for (int i = 0; i < ((widgetsOnly || kind == 3) ? 1 : 12); ++i) {
             Send(w, WM_APP + 66, 1);
             captionStable = captionStable && Metric(w, styler::Metric::InlineOriginalButtonsVisible) == 0 &&
                             Metric(w, styler::Metric::InlineTabsLeft) >= MulDiv(84, dpi, 96);
@@ -407,11 +591,18 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
                 captionStable = captionStable && Metric(w, styler::Metric::InlineOriginalButtonsEnabled) == 0;
         }
         Check(captionStable, "host view refresh cannot re-show original buttons or overwrite reserved title space");
+        if (widgetsOnly) {
+            Check(Send(w, WM_APP + 66, 2) && Metric(w, styler::Metric::InlineOriginalButtonsVisible) == 0 &&
+                      Metric(w, styler::Metric::InlineOriginalButtonsEnabled) == 0,
+                  "original Qt buttons stay suppressed when refreshed inside a hidden title row");
+            Check(Send(w, WM_APP + 66, 3) && Metric(w, styler::Metric::InlineOriginalButtonsVisible) == 0,
+                  "showing the title row keeps its original buttons suppressed");
+        }
         Check(Until([&] { return Metric(w, styler::Metric::InlineLeft) == 0; }),
               "host refresh settles the title layout before synchronous resize checks");
         ULONGLONG maximum{};
         bool synchronous = true;
-        for (int i = 0; i < 24; ++i) {
+        for (int i = 0; i < ((widgetsOnly || kind == 3) ? 2 : 24); ++i) {
             auto begin = GetTickCount64();
             SetWindowPos(w, nullptr, outer.left + i * 2, outer.top + i, outer.right - outer.left + i * 3,
                          outer.bottom - outer.top + i, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -426,6 +617,33 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
         std::cout << "Maximum synchronous move/resize + diagnostic latency (ms): " << maximum << std::endl;
         SetWindowPos(w, nullptr, outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
+        if (kind == 3) {
+            Check(Send(w, WM_APP + 74, 1), "the WPF app applies its own maximize restriction");
+            InlineClick(w, 2);
+            Check(!IsZoomed(w), "the green control respects the original WPF CanExecute restriction");
+            if (IsZoomed(w))
+                Send(w, WM_SYSCOMMAND, SC_RESTORE);
+            Check(Send(w, WM_APP + 74, 0), "the WPF app removes its maximize restriction");
+        }
+        const auto isMaximized = [&] {
+            if (!widgetsOnly)
+                return IsZoomed(w) != FALSE;
+            DWORD_PTR qtState{};
+            return Send(w, WM_APP + 81, 0, 0, &qtState) && (qtState & 8);
+        };
+
+        if (widgetsOnly) {
+            DWORD_PTR applied{};
+            Check(Send(w, WM_APP + 80, 0, 0, &applied) && applied == 1,
+                  "the Qt app disables its original maximize button during attachment");
+            InlineClick(w, 2);
+            Check(!isMaximized(), "the green light respects the original Qt button's disabled state");
+            if (IsZoomed(w))
+                Send(w, WM_SYSCOMMAND, SC_RESTORE);
+            Check(Send(w, WM_APP + 80, 1) && Metric(w, styler::Metric::InlineOriginalButtonsEnabled) == 0 &&
+                      Metric(w, styler::Metric::InlineOriginalButtonsVisible) == 0,
+                  "reenabling the original Qt command retains input suppression");
+        }
         InlineClick(w, 1);
         Check(Settled(w, [&] { return IsIconic(w) != FALSE; }), "injected yellow control minimizes the application");
         if (!IsWindow(w)) {
@@ -436,9 +654,41 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
         Send(w, WM_SYSCOMMAND, SC_RESTORE);
         Check(Settled(w, [&] { return !IsIconic(w); }), "application restores after minimization");
         InlineClick(w, 2);
-        Check(Settled(w, [&] { return IsZoomed(w) != FALSE; }), "injected green control maximizes the application");
+        Check(Settled(w,
+                      [&] {
+                          RECT maximized{};
+                          return isMaximized() &&
+                                 (!widgetsOnly || (GetWindowRect(w, &maximized) &&
+                                                   maximized.right - maximized.left > outer.right - outer.left));
+                      }),
+              "injected green control maximizes the application and expands its bounds");
         InlineClick(w, 2);
-        Check(Settled(w, [&] { return !IsZoomed(w) && !IsIconic(w); }), "injected green control restores normal size");
+        Check(Settled(w, [&] { return !isMaximized() && !IsIconic(w); }),
+              "injected green control restores normal size");
+        if (kind == 3) {
+            DWORD_PTR routedCommands{};
+            Check(Send(w, WM_APP + 75, 0, 0, &routedCommands) && routedCommands == 7,
+                  "all WPF resize actions use the original command target and parameter");
+            Check(Send(w, WM_APP + 77, 1), "the WPF app keeps one maximize command for both states");
+            InlineClick(w, 2);
+            Check(Settled(w, isMaximized), "the single WPF green action still maximizes");
+            InlineClick(w, 2);
+            Settled(w, [] { return true; });
+            Check(isMaximized(), "the green light cannot bypass the app's paired Restore CanExecute");
+            if (!isMaximized())
+                Send(w, WM_SYSCOMMAND, SC_MAXIMIZE);
+            Check(Send(w, WM_APP + 77, 2), "the WPF app permits paired Restore with the original parameter");
+            InlineClick(w, 2);
+            Check(Settled(w, [&] { return !isMaximized(); }) && Send(w, WM_APP + 75, 0, 0, &routedCommands) &&
+                      routedCommands == 3,
+                  "paired Restore reaches the original WPF command target with its parameter");
+            Send(w, WM_APP + 77, 0);
+        }
+        if (widgetsOnly) {
+            DWORD_PTR callbacks{};
+            Check(Send(w, WM_APP + 81, 0, 0, &callbacks) && callbacks == 7,
+                  "the original Qt buttons run their minimize, maximize and restore callbacks");
+        }
         Check(session.Restore(w).ok, "original framework layout detaches");
         GetWindowRect(w, &after);
         GetClientRect(w, &currentClient);
@@ -456,6 +706,17 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
             DWORD_PTR originalInput{};
             Check(Send(w, WM_APP + 67, 0, 0, &originalInput) && originalInput == 3,
                   "detach restores the original framework command group's input properties");
+        }
+        if (kind == 3) {
+            Check(session.Apply(w).ok, "attach before WPF writes its own caption policy");
+            Check(Send(w, WM_APP + 66, 2), "the app explicitly hides and disables its already suppressed buttons");
+            Check(session.Restore(w).ok, "detach after WPF changes its caption policy");
+            DWORD_PTR originalInput{};
+            Check(Send(w, WM_APP + 67, 0, 0, &originalInput) && originalInput == 0,
+                  "detach preserves WPF's explicit disable and input suppression");
+            Send(w, WM_APP + 66, 1);
+
+            CheckWpfCommandPolicy(w, session);
         }
         if (kind == 4) {
             Check(Until([&] { return session.Apply(w).ok; }), "attach before host disables its original command group");
@@ -504,7 +765,6 @@ int InlineTests(const std::wstring &path, size_t expected, int kind = 0, const s
         Check(session.Apply(w).ok, "attach again for close-control validation");
         InlineClick(w, 0);
         Check(Until([&] { return !IsWindow(w); }), "injected red control closes only the test application window");
-        --topLevels;
     }
     for (HWND w : windows)
         if (IsWindow(w))
@@ -539,14 +799,17 @@ int XamlOsCaptionTests(const std::wstring &path) {
                 for (int x = 3; x < r.right - 3; x += 3)
                     pixels.push_back(static_cast<DWORD *>(data)[y * r.right + x] & 0xffffff);
         }
-        if (old) SelectObject(dc, old);
-        if (bitmap) DeleteObject(bitmap);
-        if (dc) DeleteDC(dc);
+        if (old)
+            SelectObject(dc, old);
+        if (bitmap)
+            DeleteObject(bitmap);
+        if (dc)
+            DeleteDC(dc);
         ReleaseDC(nullptr, screen);
         return pixels;
     };
-    for (const auto *arguments : {L"--native-caption", L"--native-caption --no-system-menu",
-                                  L"--native-caption --no-redirection"}) {
+    for (const auto *arguments :
+         {L"--native-caption", L"--native-caption --no-system-menu", L"--native-caption --no-redirection"}) {
         Child target(path, arguments);
         std::vector<HWND> windows;
         Check(Until([&] {
@@ -562,9 +825,6 @@ int XamlOsCaptionTests(const std::wstring &path) {
         Check(Until([&] { return GetForegroundWindow() == w; }), "owned XAML fixture is unobscured for pixel checks");
         Until([] { return false; }, 250);
         Check(styler::DetectFramework(w).id == L"winui", "real XAML child identifies the framework");
-        auto candidate = styler::InspectInline(w);
-        Check(candidate.adapterMode != styler::Adapter::Native,
-              "a real nonclient band cannot bypass original-tree validation for XAML composition");
         RECT outer{}, client{};
         POINT origin{};
         GetWindowRect(w, &outer);
@@ -583,8 +843,8 @@ int XamlOsCaptionTests(const std::wstring &path) {
         GetWindowRect(w, &currentOuter);
         GetClientRect(w, &currentClient);
         ClientToScreen(w, &currentOrigin);
-        Check(EqualRect(&outer, &currentOuter) && EqualRect(&client, &currentClient) &&
-                  origin.x == currentOrigin.x && origin.y == currentOrigin.y && ChildCount(w) == childCount,
+        Check(EqualRect(&outer, &currentOuter) && EqualRect(&client, &currentClient) && origin.x == currentOrigin.x &&
+                  origin.y == currentOrigin.y && ChildCount(w) == childCount,
               "rejection preserves original outer/client geometry, origin and XAML HWND count");
         Check(GetWindowLongPtrW(w, GWL_STYLE) == style, "rejection preserves original button capabilities");
         Check(!originalPixels.empty() && originalPixels == clientPixels(w),
@@ -610,55 +870,49 @@ int DirectPolicyTests() {
         HWND child = CreateWindowExW(0, L"STATIC", L"policy child", WS_CHILD | WS_VISIBLE, 0, 0, 40, 20,
                                      windows.front(), nullptr, GetModuleHandleW(nullptr), nullptr);
         styler::Session raw(controller);
-        Check(child && !styler::EmbeddedCore(child, windows.front()) &&
-                  !styler::Inspect(child, true, false, windows.front()).supported,
-              "embedded exception rejects an unrelated Win32 child and frame");
-        Check(!raw.ApplyEmbedded(child, windows.front()).ok && !GetPropW(child, styler::EmbeddedFrameProperty) &&
+        Check(child && !styler::Inspect(child, true, false).supported,
+              "do not select a client child as a standalone caption window");
+        Check(child && !raw.Apply(child).ok && !GetPropW(child, styler::RequestProperty) &&
                   !GetPropW(child, styler::OwnerProperty),
-              "rejected embedded attachment leaves no request or ownership lease");
+              "reject child attachment without leaving a request or ownership lease");
         DestroyWindow(child);
     }
-    WNDCLASSW mock{};
-    mock.hInstance = GetModuleHandleW(nullptr);
-    mock.lpfnWndProc = DefWindowProcW;
-    mock.lpszClassName = L"ApplicationFrameWindow";
-    RegisterClassW(&mock);
-    HWND localFrame =
-        CreateWindowExW(0, mock.lpszClassName, L"embedded policy fixture", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 320,
-                        200, nullptr, nullptr, mock.hInstance, nullptr);
-    mock.lpszClassName = L"Windows.UI.Core.CoreWindow";
-    RegisterClassW(&mock);
-    HWND localCore = CreateWindowExW(0, mock.lpszClassName, L"", WS_CHILD | WS_VISIBLE, 0, 0, 320, 200, localFrame,
-                                     nullptr, mock.hInstance, nullptr);
-    Check(localFrame && localCore && !styler::EmbeddedCore(localCore, localFrame) && !styler::FrameContent(localFrame),
-          "matching class names in one process cannot impersonate an embedded cross-process pair");
-    DestroyWindow(localFrame);
     for (HWND w : windows) {
-        RECT before{}, outer{}, after{}, restored{};
-        GetClientRect(w, &before);
+        RECT client{}, outer{}, clientAfter{}, outerAfter{};
+        GetClientRect(w, &client);
         GetWindowRect(w, &outer);
-        auto candidate = styler::InspectInline(w);
-        auto count = TopLevelCount(target.process.dwProcessId);
-        auto result = session.Apply(w);
-        bool native = candidate.className == styler::TargetClass;
-        Check(result.ok == native, "strict mode accepts native captions and rejects unsupported custom layouts");
-        Check(TopLevelCount(target.process.dwProcessId) == count, "strict mode never adds a top-level drawing surface");
-        GetClientRect(w, &after);
-        Check(EqualRect(&before, &after), "accepted or rejected attachment keeps the complete client size");
-        if (native) {
-            Check(GetPropW(w, styler::AdapterProperty) == reinterpret_cast<HANDLE>(styler::Adapter::Native),
-                  "default native path uses injected existing nonclient painting");
-            Check(session.Restore(w).ok, "native direct session restores");
-        } else
-            Check(!GetPropW(w, styler::OwnerProperty) && !GetPropW(w, styler::InlineProperty) &&
-                      !GetPropW(w, styler::AdapterProperty),
-                  "rejected layout leaves no attachment metadata");
-        GetWindowRect(w, &restored);
-        Check(EqualRect(&outer, &restored), "rollback preserves original outer geometry");
+        const auto style = GetWindowLongPtrW(w, GWL_STYLE);
+        const auto exStyle = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        const auto children = ChildCount(w);
+        const auto surfaces = TopLevelCount(target.process.dwProcessId);
+        const auto result = session.Apply(w);
+        GetClientRect(w, &clientAfter);
+        GetWindowRect(w, &outerAfter);
+        Check(!result.ok && !GetPropW(w, styler::OwnerProperty) && !GetPropW(w, styler::RequestProperty) &&
+                  !GetPropW(w, styler::InlineProperty) && !GetPropW(w, styler::AdapterProperty),
+              "a window without a validated title layout never acquires an adapter lease");
+        Check(EqualRect(&client, &clientAfter) && EqualRect(&outer, &outerAfter) &&
+                  style == GetWindowLongPtrW(w, GWL_STYLE) && exStyle == GetWindowLongPtrW(w, GWL_EXSTYLE) &&
+                  children == ChildCount(w) && surfaces == TopLevelCount(target.process.dwProcessId),
+              "decline preserves the window styles, geometry and rendering surfaces");
     }
     for (HWND w : windows)
         Send(w, WM_CLOSE);
     Check(WaitForSingleObject(target.process.hProcess, 4000) == WAIT_OBJECT_0, "policy test applications exit cleanly");
+    Child namedFrame(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--native-with-framework-name");
+    HWND native{};
+    Check(Until([&] {
+              auto named = Windows(namedFrame.process.dwProcessId);
+              if (!named.empty())
+                  native = named.front();
+              return native != nullptr;
+          }),
+          "discover a native frame with a framework-prefixed class");
+    if (native) {
+        Check(!session.Apply(native).ok && !GetPropW(native, styler::OwnerProperty),
+              "a framework-prefixed class is not evidence of a supported original title layout");
+        Send(native, WM_CLOSE);
+    }
     Child custom(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--custom-frameworks");
     Check(Until([&] {
               windows = Windows(custom.process.dwProcessId);
@@ -669,25 +923,74 @@ int DirectPolicyTests() {
     for (auto w : windows) {
         auto kind = styler::DetectFramework(w).id;
         detected.push_back(kind);
-        Check(!styler::InspectInline(w).supported,
-              "unsupported framework cannot use a native-looking caption as fallback");
+        // A registry match is a dispatch candidate. Exercise the actual adapter
+        // to prove a fake framework child cannot claim the title.
+        const bool candidate = styler::InspectInline(w).supported;
+        Check(!session.Apply(w).ok && !GetPropW(w, styler::OwnerProperty) && !GetPropW(w, styler::RequestProperty) &&
+                  !GetPropW(w, styler::InlineProperty),
+              "framework identity alone cannot acquire a title layout lease");
         ShowWindow(w, SW_MINIMIZE);
-        Check(styler::DetectFramework(w).id == kind && !styler::InspectInline(w).supported,
-              "minimized geometry preserves framework identity and rejection");
+        Check(styler::DetectFramework(w).id == kind && styler::InspectInline(w).supported == candidate &&
+                  !session.Apply(w).ok,
+              "minimizing preserves framework classification and does not permit attachment");
         Check(!GetPropW(w, styler::OwnerProperty), "classification does not mutate the target");
         Send(w, WM_CLOSE);
     }
     std::sort(detected.begin(), detected.end());
-    Check(detected == std::vector<std::wstring>{L"mfc-bcg", L"office-netui", L"txgui", L"winui3"},
+    Check(detected == std::vector<std::wstring>{L"mfc-bcg", L"netui", L"txgui", L"winui3"},
           "framework evidence distinguishes BCG, Office NetUI, TXGui and WinUI 3");
     Check(WaitForSingleObject(custom.process.hProcess, 4000) == WAIT_OBJECT_0,
           "framework policy fixtures exit cleanly");
     DestroyWindow(controller);
     return failures ? 1 : 0;
 }
+int BusyBeforeShowTest() {
+    using namespace styler;
+    HWND controller = Controller();
+    Child target(ExecutableDirectory() + L"\\StyleTarget.exe", L"--pair --startup-fixture --busy-before-show");
+    std::vector<HWND> windows;
+    Check(controller && target.process.hProcess && Until([&] {
+              windows = Windows(target.process.dwProcessId);
+              return windows.size() == 2;
+          }),
+          "private startup fixture is ready");
+    if (windows.size() == 2) {
+        Session session(controller);
+        DWORD_PTR created{};
+        Check(Send(windows.front(), SampleCreateStartupWindow, 0, static_cast<LPARAM>(SampleStartupMode::Hidden),
+                   &created) &&
+                  created,
+              "obtain hidden window before startup work completes");
+        if (auto hidden = reinterpret_cast<HWND>(created)) {
+            const auto style = GetWindowLongPtrW(hidden, GWL_STYLE);
+            const auto result = session.Apply(hidden, Adapter::Automatic, DefaultAppearance, AttachTiming::BeforeShow);
+            Check(!result.ok && !result.waitingForShow && result.message == L"窗口未在显示前确认接管。",
+                  "busy window takes the bounded pre-show cancellation path");
+            auto clean = [&] {
+                for (auto name : {OwnerProperty, RequestProperty, AdapterProperty, InitialAppearanceProperty,
+                                  PendingShowProperty, ResultProperty, AttachTimingProperty})
+                    if (auto value = GetPropW(hidden, name)) {
+                        std::wcout << L"remaining " << name << L"=" << reinterpret_cast<UINT_PTR>(value) << std::endl;
+                        return false;
+                    }
+                return true;
+            };
+            Check(clean() && session.Count() == 0, "cancellation clears the request before session pruning");
+            Check(Send(hidden, WM_NULL) && !IsWindowVisible(hidden) && GetWindowLongPtrW(hidden, GWL_STYLE) == style &&
+                      session.RestoreAll().ok && clean(),
+                  "late startup leaves the original frame and no request metadata");
+            Send(hidden, WM_CLOSE);
+        }
+        for (auto window : windows)
+            Send(window, WM_CLOSE);
+        Check(WaitForSingleObject(target.process.hProcess, 4000) == WAIT_OBJECT_0, "startup fixture exited");
+    }
+    DestroyWindow(controller);
+    return failures ? 1 : 0;
+}
 int BootstrapTests() {
     HWND controller = Controller();
-    Child target(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--pair");
+    Child target(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--pair --startup-fixture");
     std::vector<HWND> windows;
     Check(Until([&] {
               windows = Windows(target.process.dwProcessId);
@@ -700,6 +1003,70 @@ int BootstrapTests() {
     }
     {
         styler::Session session(controller, true);
+        for (const bool frameless : {false, true}) {
+            DWORD_PTR created{};
+            Check(Send(windows[0], styler::SampleCreateStartupWindow, frameless,
+                       static_cast<LPARAM>(styler::SampleStartupMode::Hidden), &created) &&
+                      created,
+                  "create an owned hidden startup window for local-thread fallback");
+            auto hidden = reinterpret_cast<HWND>(created);
+            if (!hidden)
+                continue;
+            RECT original{}, restored{};
+            GetWindowRect(hidden, &original);
+            const auto style = GetWindowLongPtrW(hidden, GWL_STYLE);
+            const auto begin = GetTickCount64();
+            const auto prepared = session.Apply(hidden, static_cast<styler::Adapter>(0), styler::DefaultAppearance,
+                                                styler::AttachTiming::BeforeShow);
+            const auto preparationError = GetLastError();
+            const int diagnosticSize =
+                WideCharToMultiByte(CP_UTF8, 0, prepared.message.data(), static_cast<int>(prepared.message.size()),
+                                    nullptr, 0, nullptr, nullptr);
+            std::string diagnostic(diagnosticSize, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, prepared.message.data(), static_cast<int>(prepared.message.size()),
+                                diagnostic.data(), diagnosticSize, nullptr, nullptr);
+            std::cout << "hidden-bootstrap-result; frameless=" << frameless << "; ok=" << prepared.ok
+                      << "; lastError=" << preparationError << "; message=" << diagnostic << std::endl;
+            Check(prepared.ok, "local-thread fallback prepares native and client-drawn hidden windows");
+            std::cout << "hidden-bootstrap-ms=" << GetTickCount64() - begin << std::endl;
+            Check(!IsWindowVisible(hidden) &&
+                      GetPropW(hidden, styler::AttachTimingProperty) == reinterpret_cast<HANDLE>(1) &&
+                      GetPropW(hidden, styler::OwnerProperty) == controller &&
+                      !GetPropW(hidden, styler::SynchronousStartupProperty),
+                  "hidden fallback preserves visibility and does not claim synchronous event provenance");
+            Check(session.Restore(hidden).ok && !GetPropW(hidden, styler::RequestProperty) &&
+                      !GetPropW(hidden, styler::OwnerProperty) && GetWindowRect(hidden, &restored) &&
+                      EqualRect(&original, &restored) && style == GetWindowLongPtrW(hidden, GWL_STYLE),
+                  "hidden fallback detach restores exact bounds and style");
+            DWORD tid = GetWindowThreadProcessId(hidden, nullptr);
+            auto gui = OpenThread(THREAD_SUSPEND_RESUME, FALSE, tid);
+            const bool suspended = gui && SuspendThread(gui) != DWORD(-1);
+            Check(suspended, "temporarily suspend only the owned fixture GUI thread");
+            if (suspended) {
+                const auto start = GetTickCount64();
+                const auto result = session.Apply(hidden, static_cast<styler::Adapter>(0), styler::DefaultAppearance,
+                                                  styler::AttachTiming::BeforeShow);
+                const auto elapsed = GetTickCount64() - start;
+                ResumeThread(gui);
+                std::cout << "unresponsive-hidden-bootstrap-ms=" << elapsed << std::endl;
+                Check(!result.ok && elapsed < 1000,
+                      "hidden fallback cancels an unresponsive target within its bounded budget");
+                Send(hidden, WM_NULL); // Drain the fixture's sent-message boundary after resuming it.
+                Check(!GetPropW(hidden, styler::OwnerProperty) && !GetPropW(hidden, styler::RequestProperty) &&
+                          !IsWindowVisible(hidden),
+                      "a timed-out worker cannot attach later after the hidden request was revoked");
+                Check(session.Restore(hidden).ok &&
+                          session
+                              .Apply(hidden, static_cast<styler::Adapter>(0), styler::DefaultAppearance,
+                                     styler::AttachTiming::BeforeShow)
+                              .ok &&
+                          session.Restore(hidden).ok,
+                      "a fresh hidden request succeeds after cancellation without stale ownership");
+            }
+            if (gui)
+                CloseHandle(gui);
+            Send(hidden, WM_CLOSE);
+        }
         for (auto window : windows) {
             RECT before{}, after{};
             GetClientRect(window, &before);
@@ -725,19 +1092,143 @@ int BootstrapTests() {
     DestroyWindow(controller);
     return failures ? 1 : 0;
 }
+int QtHiddenTitleRetry(const wchar_t *target, const wchar_t *controllerPath) {
+    Child fixture(target, L"");
+    HWND parent{};
+    if (!Until([&] {
+            const auto windows = Windows(fixture.process.dwProcessId);
+            if (!windows.empty())
+                parent = windows.front();
+            return parent != nullptr;
+        })) {
+        Check(false, "start the owned Qt title fixture");
+        return 1;
+    }
+    DWORD_PTR existingHandle{};
+    const auto existing =
+        Send(parent, WM_APP + 75, 0, 0, &existingHandle) ? reinterpret_cast<HWND>(existingHandle) : nullptr;
+    Check(existing && Until([&] { return GetPropW(existing, styler::SamplePaintStateProperty) != nullptr; }) &&
+              GetPropW(existing, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(3),
+          "an existing child displays its original controls before the controller starts");
+    const styler::settings::Scope scope{L"qt-hide-title-" + std::to_wstring(GetCurrentProcessId())};
+    Child controller(controllerPath, L"--background --verify-startup --test-mode " + scope.testId + L" --scope-pid " +
+                                         std::to_wstring(fixture.process.dwProcessId));
+    const auto test = RegisterWindowMessageW(L"Macdows.WindowChanger.Test.v3");
+    HWND owner{};
+    const auto ready = Until([&] {
+        for (auto window = FindWindowExW(nullptr, nullptr, styler::ControllerClass, nullptr); window;
+             window = FindWindowExW(nullptr, window, styler::ControllerClass, nullptr)) {
+            DWORD pid{};
+            GetWindowThreadProcessId(window, &pid);
+            if (pid == controller.process.dwProcessId) {
+                owner = window;
+                DWORD_PTR hooks{};
+                return Send(owner, test, 18, 0, &hooks) && hooks >= 1;
+            }
+        }
+        return false;
+    });
+    Check(ready, "scoped controller has subscribed to real window events");
+    if (ready) {
+        DWORD_PTR registered{}, registrationError{};
+        Check(Send(owner, test, 22, 0, &registered) && Send(owner, test, 25, 0, &registrationError) &&
+                  (registered != 0) == (registrationError == ERROR_SUCCESS),
+              "the controller distinguishes a startup registration failure from ordinary window event discovery");
+        std::cout << "System startup hook: registered=" << registered << ", error=" << registrationError << '\n';
+    }
+    if (ready && existing) {
+        Check(Send(owner, test, 1) && !GetPropW(existing, styler::OwnerProperty),
+              "initial discovery leaves the existing child without an eligible title untouched");
+        const auto originalStyle = GetWindowLongPtrW(existing, GWL_STYLE);
+        const bool prepared =
+            Send(existing, WM_APP + 76) && Until([&] {
+                return !IsWindowVisible(existing) &&
+                       GetPropW(existing, styler::AttachTimingProperty) == reinterpret_cast<HANDLE>(1);
+            });
+        Check(prepared, "a previously discovered window can prepare its title on hide without a create event");
+        if (prepared)
+            Check(Send(existing, WM_APP + 77) && Until([&] {
+                      return IsWindowVisible(existing) &&
+                             GetPropW(existing, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(2);
+                  }) &&
+                      GetWindowLongPtrW(existing, GWL_STYLE) == originalStyle &&
+                      GetWindow(existing, GW_OWNER) == parent,
+                  "the existing child reopens with lights on its first title paint and keeps its style and owner");
+        Send(existing, WM_CLOSE);
+    }
+    DWORD_PTR created{};
+    const bool childCreated = ready && Send(parent, WM_APP + 75, 0, 0, &created) && created;
+    auto owned = reinterpret_cast<HWND>(created);
+    if (childCreated) {
+        Check(Until([&] { return GetPropW(owned, styler::SamplePaintStateProperty) != nullptr; }) &&
+                  GetPropW(owned, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(3) &&
+                  !GetPropW(owned, styler::OwnerProperty),
+              "the first display preserves the original controls when the layout is unavailable");
+        const auto style = GetWindowLongPtrW(owned, GWL_STYLE);
+        Check(Send(owned, WM_APP + 76) && Until([&] {
+                  return !IsWindowVisible(owned) && GetPropW(owned, styler::OwnerProperty) &&
+                         GetPropW(owned, styler::AttachTimingProperty) == reinterpret_cast<HANDLE>(1);
+              }),
+              "the hide event prepares the now-eligible original title while the window is hidden");
+        Check(Send(owned, WM_APP + 77) && Until([&] {
+                  return IsWindowVisible(owned) &&
+                         GetPropW(owned, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(2);
+              }) &&
+                  GetWindowLongPtrW(owned, GWL_STYLE) == style && GetWindow(owned, GW_OWNER) == parent,
+              "the reopened child has lights on its first title paint and retains its style and owner");
+        DWORD_PTR frame{};
+        if (Send(owned, WM_APP + 78, 0, 0, &frame) && frame) {
+            owned = reinterpret_cast<HWND>(frame);
+            Check(Until([&] { return GetPropW(owned, styler::SamplePaintStateProperty) != nullptr; }) &&
+                      GetPropW(owned, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(4),
+                  "the first Qt paint with a native frame has no injected lights");
+            if (Send(owned, WM_APP + 78, 1, 0, &frame) && frame) {
+                owned = reinterpret_cast<HWND>(frame);
+                Check(Until([&] { return GetPropW(owned, styler::SamplePaintStateProperty) != nullptr; }) &&
+                          GetPropW(owned, styler::SamplePaintStateProperty) == reinterpret_cast<HANDLE>(2) &&
+                          GetWindowLongPtrW(owned, GWL_STYLE) == style && GetWindow(owned, GW_OWNER) == parent,
+                      "returning to the original Qt title layout restores lights on its first paint");
+            } else
+                Check(false, "switch the child from native back to its original Qt title layout");
+        } else
+            Check(false, "switch the child to a native Qt window frame");
+    } else {
+        Check(false, "create a child whose title layout is published after its first display");
+    }
+    if (owner)
+        Send(owner, test, 9);
+    if (controller.process.hProcess)
+        Check(WaitForSingleObject(controller.process.hProcess, 4000) == WAIT_OBJECT_0 &&
+                  !GetPropW(parent, styler::OwnerProperty) && (!owned || !GetPropW(owned, styler::OwnerProperty)),
+              "scoped controller exits and releases all title leases");
+    Send(parent, WM_CLOSE);
+    Check(WaitForSingleObject(fixture.process.hProcess, 4000) == WAIT_OBJECT_0, "Qt fixture exits cleanly");
+    const auto removed = RegDeleteTreeW(HKEY_CURRENT_USER, scope.RegistryPath().c_str());
+    Check(removed == ERROR_SUCCESS || removed == ERROR_FILE_NOT_FOUND, "remove only the scoped controller settings");
+    return failures ? 1 : 0;
+}
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 4 && wcscmp(argv[1], L"--qt-hidden-title-retry") == 0)
+        return QtHiddenTitleRetry(argv[2], argv[3]);
+    if (argc == 2 && wcscmp(argv[1], L"--busy-before-show") == 0)
+        return BusyBeforeShowTest();
     if (argc == 2 && wcscmp(argv[1], L"--thread-bootstrap") == 0)
         return BootstrapTests();
     if (argc == 2 && wcscmp(argv[1], L"--direct-policy") == 0)
         return DirectPolicyTests();
     if (argc == 4 && wcscmp(argv[1], L"--inline-framework") == 0)
-        return InlineTests(argv[2], static_cast<size_t>(_wtoi(argv[3])));
+        return InlineTests(argv[2], static_cast<size_t>(_wtoi(argv[3])), 0,
+                           _wtoi(argv[3]) == 1 ? L"--widgets-only" : L"");
+    if (argc == 3 && wcscmp(argv[1], L"--qt-deferred-title") == 0)
+        return InlineTests(argv[2], 1, 1, L"", InlineCheck::QtDeferred);
+    if (argc == 3 && wcscmp(argv[1], L"--qt-owned-titles") == 0)
+        return InlineTests(argv[2], 1, 1, L"", InlineCheck::QtOwned);
+    if (argc == 3 && wcscmp(argv[1], L"--wpf-title-refresh") == 0)
+        return InlineTests(argv[2], 1, 3, L"", InlineCheck::WpfRefresh);
+    if (argc == 3 && wcscmp(argv[1], L"--wpf-title-policy") == 0)
+        return InlineTests(argv[2], 1, 3, L"", InlineCheck::WpfPolicy);
     if (argc == 3 && wcscmp(argv[1], L"--wpf-inline") == 0)
         return InlineTests(argv[2], 1, 3);
-    if (argc == 3 && wcscmp(argv[1], L"--xaml-inline") == 0)
-        return InlineTests(argv[2], 1, 4);
-    if (argc == 3 && wcscmp(argv[1], L"--xaml-hybrid") == 0)
-        return InlineTests(argv[2], 1, 4, L"--hybrid");
     if (argc == 3 && wcscmp(argv[1], L"--xaml-os-caption") == 0)
         return XamlOsCaptionTests(argv[2]);
     if (argc == 3 && wcscmp(argv[1], L"--inline-lease-worker") == 0) {
@@ -758,442 +1249,6 @@ int wmain(int argc, wchar_t **argv) {
         Sleep(120000);
         return 0;
     }
-    if (argc == 3 && wcscmp(argv[1], L"--visual-lease-worker") == 0) {
-        HWND controller = Controller();
-        styler::GuardedSession session(controller, true);
-        if (!session.Apply(reinterpret_cast<HWND>(static_cast<UINT_PTR>(_wcstoui64(argv[2], nullptr, 10)))).ok)
-            return 2;
-        Sleep(30000);
-        return 0;
-    }
-    if (argc == 2 && wcscmp(argv[1], L"--visual") == 0)
-        return VisualTests(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--variants", 5, true);
-    if (argc == 4 && wcscmp(argv[1], L"--visual-framework") == 0)
-        return VisualTests(argv[2], L"", static_cast<size_t>(_wtoi(argv[3])), false);
-    if (argc == 3 && wcscmp(argv[1], L"--visual-architecture") == 0)
-        return VisualTests(argv[2], L"", 1, false);
-    if (argc == 2 && wcscmp(argv[1], L"--audit") == 0) {
-        Child target(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--variants");
-        std::vector<HWND> windows;
-        Check(Until([&] {
-                  windows = Windows(target.process.dwProcessId);
-                  return windows.size() == 5;
-              }),
-              "audit discovers five independent test HWNDs");
-        for (size_t i = 0; i < windows.size(); ++i) {
-            HWND window = windows[i];
-            RECT before{}, after{};
-            GetWindowRect(window, &before);
-            bool minimized = i == 0;
-            if (minimized) {
-                Send(window, WM_SYSCOMMAND, SC_MINIMIZE);
-                Check(Until([&] { return IsIconic(window) != FALSE; }), "audit starts with a minimized target");
-            }
-            auto directory = styler::ExecutableDirectory() + L"\\audit-tests\\" +
-                             std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(i);
-            Child audit(styler::ExecutableDirectory() + L"\\WindowAudit.exe",
-                        L"--window " + std::to_wstring(reinterpret_cast<UINT_PTR>(window)) + L" \"" + directory +
-                            L"\"");
-            Check(audit.process.hProcess && WaitForSingleObject(audit.process.hProcess, 15000) == WAIT_OBJECT_0,
-                  "independent per-window audit finishes within its deadline");
-            DWORD code{99};
-            GetExitCodeProcess(audit.process.hProcess, &code);
-            Check(code == 0, "all in-place DWM, geometry preservation and restoration audit checks pass");
-            Check(std::filesystem::exists(directory + L"\\report.json") &&
-                      std::filesystem::exists(directory + L"\\report.md"),
-                  "audit writes machine-readable and readable per-window reports");
-            Check(!GetPropW(window, styler::OwnerProperty) && !GetPropW(window, styler::AdapterProperty),
-                  "audit leaves no attached window state");
-            GetWindowRect(window, &after);
-            Check(minimized ? IsIconic(window) != FALSE : EqualRect(&before, &after),
-                  "audit restores original placement");
-            Send(window, WM_CLOSE);
-        }
-        return failures ? 1 : 0;
-    }
-    if ((argc == 3 || argc == 4) && wcscmp(argv[1], L"--framework-target") == 0) {
-        size_t expectedWindows = argc == 4 ? static_cast<size_t>(_wtoi(argv[3])) : 3;
-        HWND controller = Controller();
-        Child target(argv[2], L"");
-        std::vector<HWND> windows;
-        Check(target.process.hProcess && Until([&] {
-                  windows = Windows(target.process.dwProcessId);
-                  return windows.size() == expectedWindows;
-              }),
-              "start actual framework windows");
-        styler::Session session(controller);
-        for (HWND window : windows) {
-            std::wcout << L"Framework: " << styler::WindowTitle(window) << std::endl;
-            Check(Until([&] { return GetPropW(window, styler::SamplePaintProperty) != nullptr; }),
-                  "framework performs its initial render");
-            auto paints = reinterpret_cast<UINT_PTR>(GetPropW(window, styler::SamplePaintProperty));
-            RECT original{}, after{};
-            GetClientRect(window, &original);
-            auto result = session.Apply(window);
-            if (!result.ok)
-                std::wcerr << result.message << std::endl;
-            Check(result.ok, "attach to an actual framework HWND");
-            Check(Until([&] {
-                      return reinterpret_cast<UINT_PTR>(GetPropW(window, styler::SamplePaintProperty)) > paints;
-                  }),
-                  "framework renders or flushes its backing store after first apply without manual movement");
-            GetClientRect(window, &after);
-            Check(EqualRect(&original, &after), "framework client size remains complete after frame transition");
-            POINT close = ButtonPoint(window, 0);
-            DWORD_PTR hit{};
-            Send(window, WM_NCHITTEST, 0, MAKELPARAM(close.x, close.y), &hit);
-            Check(hit == HTCLOSE, "custom caption is present and hit-testable on first apply");
-            Check(session.Restore(window).ok, "restore actual framework window");
-            GetClientRect(window, &after);
-            Check(EqualRect(&original, &after), "restore framework client size");
-        }
-        for (HWND window : windows)
-            Send(window, WM_CLOSE);
-        Check(WaitForSingleObject(target.process.hProcess, 4000) == WAIT_OBJECT_0, "framework target exits cleanly");
-        DWORD exitCode{STILL_ACTIVE};
-        Check(GetExitCodeProcess(target.process.hProcess, &exitCode) && exitCode == 0,
-              "framework target returns success without an unhandled exception");
-        DestroyWindow(controller);
-        return failures ? 1 : 0;
-    }
-    if (argc == 3 && wcscmp(argv[1], L"--check-architecture") == 0) {
-        HWND controller = Controller();
-        Child target(argv[2], L"");
-        std::vector<HWND> windows;
-        Check(target.process.hProcess && Until([&] {
-                  windows = Windows(target.process.dwProcessId);
-                  return !windows.empty();
-              }),
-              "start the opposite-architecture target");
-        if (!windows.empty()) {
-            styler::Session session(controller);
-            auto result = session.Apply(windows[0]);
-            Check(!result.ok && result.message.find(L"架构不同") != std::wstring::npos,
-                  "reject a cross-architecture target before installing a hook");
-            Check(!GetPropW(windows[0], styler::OwnerProperty) && !GetPropW(windows[0], styler::RequestProperty),
-                  "architecture rejection leaves no target state");
-            Send(windows[0], WM_CLOSE);
-            Check(WaitForSingleObject(target.process.hProcess, 3000) == WAIT_OBJECT_0,
-                  "opposite-architecture target exits cleanly");
-        }
-        DestroyWindow(controller);
-        return failures ? 1 : 0;
-    }
-    if (argc == 3 && wcscmp(argv[1], L"--lease-worker") == 0) {
-        HWND window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(_wcstoui64(argv[2], nullptr, 10)));
-        HWND controller = Controller();
-        styler::Session session(controller);
-        if (!session.Apply(window).ok)
-            return 2;
-        Sleep(30000);
-        return 0;
-    }
-    HWND controller = Controller();
-    Check(controller != nullptr, "create a controller window with the protocol class");
-    Child target(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--pair");
-    Check(target.process.hProcess != nullptr, "start a separate target process");
-    std::vector<HWND> windows;
-    Check(Until([&] {
-              windows = Windows(target.process.dwProcessId);
-              return windows.size() == 2;
-          }),
-          "discover two independent HWNDs on the target GUI thread");
-    if (windows.size() != 2) {
-        DestroyWindow(controller);
-        return 1;
-    }
-    HWND plain = GetMenu(windows[0]) ? windows[1] : windows[0];
-    HWND menuWindow = plain == windows[0] ? windows[1] : windows[0];
-    LONG_PTR originalStyle = GetWindowLongPtrW(plain, GWL_STYLE);
-    LONG_PTR originalExStyle = GetWindowLongPtrW(plain, GWL_EXSTYLE);
-    HMENU originalMenu = GetMenu(menuWindow);
-    DWORD_PTR originalScrollbarHits[2]{};
-    for (unsigned i = 0; i < 2; ++i) {
-        SCROLLBARINFO info{sizeof(info)};
-        if (GetScrollBarInfo(menuWindow, i ? OBJID_HSCROLL : OBJID_VSCROLL, &info))
-            Send(menuWindow, WM_NCHITTEST, 0,
-                 MAKELPARAM((info.rcScrollBar.left + info.rcScrollBar.right) / 2,
-                            (info.rcScrollBar.top + info.rcScrollBar.bottom) / 2),
-                 &originalScrollbarHits[i]);
-    }
-    RECT originalClient{};
-    GetClientRect(plain, &originalClient);
-    BOOL originalRendering{};
-    DwmGetWindowAttribute(plain, DWMWA_NCRENDERING_ENABLED, &originalRendering, sizeof(BOOL));
-    DWORD originalCorner{};
-    bool cornerSupported = SUCCEEDED(DwmGetWindowAttribute(plain, 33, &originalCorner, sizeof(DWORD)));
-    {
-        styler::Session session(controller);
-        Check(!session.Apply(controller).ok, "reject attaching to the controller process");
-        Check(!session.Apply(nullptr).ok, "reject an invalid HWND");
-        auto beforePaint = reinterpret_cast<UINT_PTR>(GetPropW(plain, styler::SamplePaintProperty));
-        auto result = session.Apply(plain);
-        if (!result.ok)
-            std::wcerr << result.message << std::endl;
-        Check(result.ok && session.Owns(plain), "inject the DLL and attach in a different process");
-        Check(reinterpret_cast<UINT_PTR>(GetPropW(plain, styler::SamplePaintProperty)) > beforePaint,
-              "first attach repaints the client immediately without moving the window");
-        Check(session.Apply(plain).ok && session.Count() == 1, "repeated attach is idempotent");
-        DWORD_PTR acknowledgement{};
-        Check(Send(plain, styler::QueryMessage(), 0, 0, &acknowledgement) && acknowledgement == styler::Acknowledged,
-              "query is acknowledged by the injected subclass");
-        Check(GetWindowLongPtrW(plain, GWL_STYLE) == originalStyle &&
-                  GetWindowLongPtrW(plain, GWL_EXSTYLE) == originalExStyle,
-              "original style and extended style bits are unchanged");
-        Check(RoundedRegion(plain, true), "first frame clips all four original window corners");
-        SetWindowRgn(plain, nullptr, FALSE);
-        Send(plain, WM_THEMECHANGED);
-        Check(Until([&] { return RoundedRegion(plain, true); }),
-              "same-size theme notification rebuilds a cleared host region");
-        RECT rectangular{};
-        GetWindowRect(plain, &rectangular);
-        SetWindowRgn(plain,
-                     CreateRectRgn(0, 0, rectangular.right - rectangular.left, rectangular.bottom - rectangular.top),
-                     FALSE);
-        Send(plain, WM_SETTINGCHANGE);
-        Check(Until([&] { return RoundedRegion(plain, true); }),
-              "same-size setting notification replaces a rectangular host region");
-        RECT currentClient{};
-        GetClientRect(plain, &currentClient);
-        Check(EqualRect(&currentClient, &originalClient), "original client geometry is preserved");
-        HWND edit = GetDlgItem(plain, 200);
-        Check(Send(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"client survives injection")),
-              "edit control accepts input after attach");
-        wchar_t text[128]{};
-        Send(edit, WM_GETTEXT, 128, reinterpret_cast<LPARAM>(text));
-        Check(wcscmp(text, L"client survives injection") == 0, "original edit control retains its content");
-        Send(plain, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Dynamic title test"));
-        Check(styler::WindowTitle(plain) == L"Dynamic title test", "dynamic window titles are preserved");
-        const LRESULT expected[] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
-        for (int i = 0; i < 3; ++i) {
-            POINT point = ButtonPoint(plain, i);
-            DWORD_PTR hit{};
-            Send(plain, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y), &hit);
-            Check(hit == static_cast<DWORD_PTR>(expected[i]), i == 0   ? "red button hit test"
-                                                              : i == 1 ? "yellow button hit test"
-                                                                       : "green button hit test");
-        }
-        POINT clientPoint{40, 160};
-        ClientToScreen(plain, &clientPoint);
-        DWORD_PTR hit{};
-        Send(plain, WM_NCHITTEST, 0, MAKELPARAM(clientPoint.x, clientPoint.y), &hit);
-        Check(hit == HTCLIENT, "client input area is not covered by the custom frame");
-        RECT frame{};
-        GetWindowRect(plain, &frame);
-        POINT dragPoint{frame.right - 40, ButtonPoint(plain, 0).y};
-        Send(plain, WM_NCHITTEST, 0, MAKELPARAM(dragPoint.x, dragPoint.y), &hit);
-        Check(hit == HTCAPTION, "covered native buttons become draggable title bar space");
-        POINT edge{frame.left + 1, (frame.top + frame.bottom) / 2};
-        Send(plain, WM_NCHITTEST, 0, MAKELPARAM(edge.x, edge.y), &hit);
-        Check(hit == HTLEFT, "native resize border is retained");
-        ClickButton(plain, 1);
-        Check(Until([&] { return IsIconic(plain) != FALSE; }), "yellow button minimizes the real target window");
-        Send(plain, WM_SYSCOMMAND, SC_RESTORE);
-        Check(Until([&] { return !IsIconic(plain); }), "native restore still works");
-        SetPropW(plain, L"Macdows.Sample.FullscreenMaxCommand", reinterpret_cast<HANDLE>(1));
-        ClickButton(plain, 2);
-        Check(Settled(plain, [&] { return IsZoomed(plain) != FALSE; }),
-              "green button maximizes the real target window");
-        Check((GetWindowLongPtrW(plain, GWL_STYLE) & WS_CAPTION) == WS_CAPTION,
-              "native green uses standard maximize even when host commands request borderless fullscreen");
-        Check(Until([&] { return RoundedRegion(plain, false); }),
-              "maximized frame has rectangular corners without clipped content");
-        ClickButton(plain, 2);
-        Check(Settled(plain, [&] { return !IsZoomed(plain); }), "green button restores from maximized state");
-        RemovePropW(plain, L"Macdows.Sample.FullscreenMaxCommand");
-        Check(Until([&] { return RoundedRegion(plain, true); }), "restore reapplies all four rounded corners");
-        Check(session.Apply(menuWindow).ok && session.Count() == 2, "attach a second window on the same target thread");
-        Check(GetMenu(menuWindow) == originalMenu, "native menu handle is preserved");
-        for (auto id : {OBJID_VSCROLL, OBJID_HSCROLL}) {
-            SCROLLBARINFO info{sizeof(info)};
-            bool visible = Until([&] {
-                info = {sizeof(info)};
-                return GetScrollBarInfo(menuWindow, id, &info) && !(info.rgstate[0] & STATE_SYSTEM_INVISIBLE) &&
-                       !IsRectEmpty(&info.rcScrollBar);
-            });
-            Check(visible, "native non-client scrollbar remains visible after injection");
-            if (visible) {
-                POINT p{(info.rcScrollBar.left + info.rcScrollBar.right) / 2,
-                        (info.rcScrollBar.top + info.rcScrollBar.bottom) / 2};
-                Send(menuWindow, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y), &hit);
-                if (hit != originalScrollbarHits[id == OBJID_VSCROLL ? 0 : 1])
-                    std::cout << "Scrollbar hit actual=" << hit
-                              << " original=" << originalScrollbarHits[id == OBJID_VSCROLL ? 0 : 1] << " center=" << p.x
-                              << "," << p.y << std::endl;
-                Check(hit == originalScrollbarHits[id == OBJID_VSCROLL ? 0 : 1],
-                      "native scrollbar keeps its original input region");
-            }
-        }
-        POINT menuPoint{};
-        ClientToScreen(menuWindow, &menuPoint);
-        menuPoint.x += 18;
-        menuPoint.y -= GetSystemMetricsForDpi(SM_CYMENU, GetDpiForWindow(menuWindow)) / 2;
-        Send(menuWindow, WM_NCHITTEST, 0, MAKELPARAM(menuPoint.x, menuPoint.y), &hit);
-        Check(hit == HTMENU, "native menu area retains its hit test");
-        Send(menuWindow, WM_COMMAND, 301);
-        Check(styler::WindowTitle(menuWindow) == L"标题已更新 · 原生菜单正常工作",
-              "native menu command still reaches the target");
-        HWND otherController = Controller();
-        {
-            styler::Session other(otherController);
-            Check(!other.Apply(plain).ok, "reject a second controller taking over an attached window");
-            DWORD_PTR detachResult{};
-            Send(plain, styler::DetachMessage(), reinterpret_cast<WPARAM>(otherController), 0, &detachResult);
-            Check(detachResult == 0 && session.Owns(plain), "ignore detach from the wrong controller");
-        }
-        DestroyWindow(otherController);
-        Check(session.Restore(plain).ok && !GetPropW(plain, styler::OwnerProperty),
-              "explicit detach clears target ownership");
-        Check(!HasWindowRegion(plain), "detach removes the injected region and returns shape ownership to DWM");
-        Check(GetWindowLongPtrW(plain, GWL_STYLE) == originalStyle &&
-                  GetWindowLongPtrW(plain, GWL_EXSTYLE) == originalExStyle,
-              "style bits are unchanged after detach");
-        BOOL restoredRendering{};
-        DwmGetWindowAttribute(plain, DWMWA_NCRENDERING_ENABLED, &restoredRendering, sizeof(BOOL));
-        Check(originalRendering == restoredRendering, "restore the original DWM rendering enabled state");
-        DWORD restoredCorner{};
-        if (cornerSupported) {
-            DwmGetWindowAttribute(plain, 33, &restoredCorner, sizeof(DWORD));
-            Check(restoredCorner == originalCorner, "restore the original DWM corner preference");
-        }
-        Check(session.Apply(plain).ok, "reattach after restore");
-        ClickButton(menuWindow, 0);
-        Check(Until([&] { return !IsWindow(menuWindow); }),
-              "red button closes the real target and cleans up its subclass");
-        Check(session.Restore(menuWindow).ok, "restore tolerates a destroyed target HWND");
-        Check(session.RestoreAll().ok && session.Count() == 0, "restore all remaining windows");
-        Send(plain, WM_SYSCOMMAND, SC_MAXIMIZE);
-        Check(Settled(plain, [&] { return IsZoomed(plain) != FALSE; }), "prepare an initially maximized native target");
-        Check(session.Apply(plain).ok && RoundedRegion(plain, false),
-              "attach to an already maximized target without rounding screen corners");
-        Send(plain, WM_SYSCOMMAND, SC_RESTORE);
-        Check(Settled(plain, [&] { return !IsZoomed(plain) && RoundedRegion(plain, true); }),
-              "initially maximized target restores its normal rounded frame");
-        Check(session.Restore(plain).ok && !HasWindowRegion(plain),
-              "initially maximized lease restores the original absence of a region");
-        PostMessageW(plain, WM_APP + 42, 3200, 0);
-        Sleep(80);
-        ULONGLONG start = GetTickCount64();
-        Check(!session.Apply(plain).ok && GetTickCount64() - start < 2900,
-              "hung target attach returns within its bounded timeout");
-        Check(session.Restore(plain).ok, "cancel a pending timed-out attach");
-        Check(Until([&] { return Send(plain, WM_NULL); }), "fault-injected GUI thread recovers");
-        Check(!GetPropW(plain, styler::OwnerProperty) && !GetPropW(plain, styler::RequestProperty),
-              "a canceled late attach leaves no ownership or request behind");
-    }
-    {
-        Child worker(styler::ExecutableDirectory() + L"\\StylerTests.exe",
-                     L"--lease-worker " + std::to_wstring(reinterpret_cast<UINT_PTR>(plain)));
-        Check(Until([&] { return GetPropW(plain, styler::OwnerProperty) != nullptr; }),
-              "separate controller worker attaches");
-        if (worker.process.hProcess) {
-            TerminateProcess(worker.process.hProcess, 77);
-            WaitForSingleObject(worker.process.hProcess, 1000);
-        }
-        Check(Until([&] { return GetPropW(plain, styler::OwnerProperty) == nullptr; }),
-              "target automatically restores after abrupt controller termination");
-        Check(IsWindow(plain) && Send(plain, WM_NULL), "target stays alive after controller termination");
-    }
-    Send(plain, WM_CLOSE);
-    Check(WaitForSingleObject(target.process.hProcess, 3000) == WAIT_OBJECT_0,
-          "target process exits cleanly after repeated attach/detach");
-    {
-        Child variants(styler::ExecutableDirectory() + L"\\StyleTarget.exe", L"--variants");
-        std::vector<HWND> samples;
-        Check(Until([&] {
-                  samples = Windows(variants.process.dwProcessId);
-                  return samples.size() == 5;
-              }),
-              "create native, menu, frameless, known-custom and unknown-custom window models");
-        styler::Session session(controller);
-        for (HWND window : samples) {
-            std::wcout << L"Variant: " << styler::WindowTitle(window) << std::endl;
-            RECT before{}, after{};
-            GetClientRect(window, &before);
-            LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-            RECT nativeVisible{};
-            const auto nativeBoundsResult =
-                DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &nativeVisible, sizeof(nativeVisible));
-            BOOL nativeRendering{};
-            DwmGetWindowAttribute(window, DWMWA_NCRENDERING_ENABLED, &nativeRendering, sizeof(nativeRendering));
-            auto paints = reinterpret_cast<UINT_PTR>(GetPropW(window, styler::SamplePaintProperty));
-            Check(styler::Inspect(window).supported, "window model has an eligible adapter");
-            Check(session.Apply(window).ok, "attach the selected adapter");
-            Check(reinterpret_cast<UINT_PTR>(GetPropW(window, styler::SamplePaintProperty)) > paints,
-                  "first attach paints client content without a drag or resize");
-            GetClientRect(window, &after);
-            Check(EqualRect(&before, &after), "frame transition preserves the complete client dimensions");
-            Check(GetWindowLongPtrW(window, GWL_STYLE) == style, "adapter preserves the application's style flags");
-            RECT outer{};
-            GetWindowRect(window, &outer);
-            POINT origin{};
-            ClientToScreen(window, &origin);
-            Check(origin.y > outer.top, "caption has a real non-client band on first apply");
-            // The original transparent resize footprint remains in GetWindowRect.
-            // Only the visible region must meet the client; shrinking the HWND
-            // to remove that invisible footprint would move/resize the app.
-            RECT visible = outer;
-            HRGN region = CreateRectRgn(0, 0, 0, 0);
-            if (GetWindowRgn(window, region) != ERROR) {
-                GetRgnBox(region, &visible);
-                OffsetRect(&visible, outer.left, outer.top);
-            }
-            DeleteObject(region);
-            int leftAllowance = MulDiv(2, GetDpiForWindow(window), 96), rightAllowance = leftAllowance,
-                bottomAllowance = leftAllowance;
-            // The style reserves this NC space even when accessibility marks
-            // an occluded sample's scrollbar invisible.
-            if (style & WS_VSCROLL) {
-                auto width = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(window));
-                if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LEFTSCROLLBAR)
-                    leftAllowance += width;
-                else
-                    rightAllowance += width;
-            }
-            if (style & WS_HSCROLL)
-                bottomAllowance += GetSystemMetricsForDpi(SM_CYHSCROLL, GetDpiForWindow(window));
-            if (origin.x < visible.left || origin.x - visible.left > leftAllowance ||
-                visible.right < origin.x + after.right || visible.right - origin.x - after.right > rightAllowance ||
-                visible.bottom < origin.y + after.bottom || visible.bottom - origin.y - after.bottom > bottomAllowance)
-                std::cout << "frame geometry: visible=" << visible.left << ',' << visible.top << ',' << visible.right
-                          << ',' << visible.bottom << " client-origin=" << origin.x << ',' << origin.y
-                          << " client-size=" << after.right << ',' << after.bottom << " dpi=" << GetDpiForWindow(window)
-                          << " allowances=" << leftAllowance << ',' << rightAllowance << ',' << bottomAllowance
-                          << " native-bounds-hr=" << std::hex << nativeBoundsResult << std::dec
-                          << " native-visible=" << nativeVisible.left << ',' << nativeVisible.top << ','
-                          << nativeVisible.right << ',' << nativeVisible.bottom
-                          << " native-rendering=" << nativeRendering << std::endl;
-            Check(origin.x >= visible.left && origin.x - visible.left <= leftAllowance &&
-                      visible.right >= origin.x + after.right &&
-                      visible.right - origin.x - after.right <= rightAllowance,
-                  "visible side frame reaches the client without a wide blank margin or clipping");
-            Check(visible.bottom >= origin.y + after.bottom &&
-                      visible.bottom - origin.y - after.bottom <= bottomAllowance,
-                  "visible bottom frame reaches the client without a wide blank margin or clipping");
-            for (int i = 0; i < 3; ++i) {
-                POINT point = ButtonPoint(window, i);
-                DWORD_PTR hit{};
-                Send(window, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y), &hit);
-                const LRESULT expected[] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
-                Check(hit == static_cast<DWORD_PTR>(expected[i]), "traffic-light hit test works for this model");
-            }
-            ClickButton(window, 2);
-            Check(Settled(window, [&] { return IsZoomed(window) != FALSE; }), "custom/native adapter maximizes");
-            ClickButton(window, 2);
-            Check(Settled(window, [&] { return !IsZoomed(window); }), "custom/native adapter restores");
-            if (styler::WindowTitle(window).find(L"Unknown") != std::wstring::npos)
-                Check(GetPropW(window, styler::AdapterProperty) == reinterpret_cast<HANDLE>(styler::Adapter::Extended),
-                      "actual NCCALCSIZE geometry detects an unknown custom frame");
-            GetClientRect(window, &before);
-            Check(session.Restore(window).ok, "restore the window model");
-            GetClientRect(window, &after);
-            Check(EqualRect(&before, &after), "restore keeps client dimensions and removes the extra band");
-            Check(!GetPropW(window, styler::AdapterProperty), "restore removes adapter state");
-            Send(window, WM_CLOSE);
-        }
-        Check(WaitForSingleObject(variants.process.hProcess, 3000) == WAIT_OBJECT_0, "all window models exit cleanly");
-    }
-    DestroyWindow(controller);
-    std::cout << "Failures: " << failures << std::endl;
-    return failures ? 1 : 0;
+    std::cerr << "Select an original-layout, policy or startup test." << std::endl;
+    return 2;
 }

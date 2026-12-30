@@ -357,7 +357,14 @@ void SystemButtonTransactions(HMODULE gf, IUnknown *group) {
     Check(WindowCount() == windows, "system-button mask transaction creates no top-level HWNDs");
 }
 
-void StackPanelTransactions(HMODULE gf, IUnknown *parent) {
+#include "txgui-row-contract.h"
+#include "txgui-dialog-contract.h"
+#include "txgui-tool-contract.h"
+#include "txgui-standard-contract.h"
+#include "txgui-window-contract.h"
+#include "txgui-split-pane-contract.h"
+
+void StackPanelTransactions(HMODULE gf, IUnknown *parent, bool titleRow, bool dialog, bool action, bool navigation, bool captionCheck, bool nestedActions, bool inlineCaption, bool leadingFrame, bool siblingTitle, bool navigationEditor, bool anchoredPair, bool splitIcon, bool opposite, bool alertHeader, bool popupIcon, bool toolRow, bool rootDialog) {
     auto image = reinterpret_cast<BYTE *>(gf);
     auto table = *reinterpret_cast<void ***>(parent);
     if (!Check(table == reinterpret_cast<void **>(image + 0x220f58) && table[0x2f4 / 4] == image + 0x4430 &&
@@ -389,6 +396,66 @@ void StackPanelTransactions(HMODULE gf, IUnknown *parent) {
     auto itemAt = reinterpret_cast<ItemAt>(table[0x32c / 4]);
     if (!Check(set && count && enumerate, "original frame property and child enumeration exports exist"))
         return;
+    if (alertHeader) {
+        txdialogtest::AlertCheck(gf, set);
+        return;
+    }
+    if (opposite) {
+        txdialogtest::OppositeCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (splitIcon || popupIcon) {
+        txdialogtest::SplitIconCheck(gf, parent, set, putOrientation, popupIcon);
+        return;
+    }
+    if (anchoredPair) {
+        txdialogtest::AnchoredCheck(gf, set);
+        return;
+    }
+    if (navigationEditor) {
+        txdialogtest::NavigationEditorCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (siblingTitle) {
+        txdialogtest::SiblingCheck(gf, set);
+        return;
+    }
+    if (leadingFrame) {
+        txdialogtest::LeadingFrameCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (nestedActions) {
+        txdialogtest::NestedActions(gf, parent, set, putOrientation);
+        return;
+    }
+    if (captionCheck) {
+        txdialogtest::CaptionCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (navigation) {
+        txdialogtest::NavigationCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (action) {
+        txdialogtest::ActionCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (dialog || rootDialog) {
+        txdialogtest::Run(gf, parent, set, putOrientation, rootDialog);
+        return;
+    }
+    if (toolRow) {
+        txtooltest::Run(gf, parent, set, putOrientation, orientation);
+        return;
+    }
+    if (inlineCaption) {
+        txrowtest::InlineCheck(gf, parent, set, putOrientation);
+        return;
+    }
+    if (titleRow) {
+        txrowtest::Run(gf, parent, set, putOrientation);
+        return;
+    }
     constexpr GUID frameId{0xdda0ed51, 0xb482, 0x4a5b, {0xa2, 0xb4, 0x31, 0xa3, 0x17, 0x68, 0xcd, 0x1d}};
     auto getFactory =
         reinterpret_cast<HRESULT(STDAPICALLTYPE *)(REFCLSID, REFIID, void **)>(GetProcAddress(gf, "DllGetClassObject"));
@@ -540,7 +607,6 @@ void StackPanelTransactions(HMODULE gf, IUnknown *parent) {
 #include "txgui-reparent-contract.h"
 #include "txgui-order-contract.h"
 #include "txgui-stack-order-contract.h"
-#include "txgui-left-layout-contract.h"
 #include "txgui-frame-layout-contract.h"
 
 int wmain(int argc, wchar_t **argv) {
@@ -590,11 +656,30 @@ int wmain(int argc, wchar_t **argv) {
     const bool contract = wcscmp(argv[2], L"--contract") == 0;
     const bool sysContract = wcscmp(argv[2], L"--sysbutton-contract") == 0;
     const bool stackInspect = wcscmp(argv[2], L"--stackpanel-inspect") == 0;
-    const bool stackContract = wcscmp(argv[2], L"--stackpanel-contract") == 0;
+    const bool rowContract = wcscmp(argv[2], L"--title-row-contract") == 0;
+    const bool rootDialog = wcscmp(argv[2], L"--title-root-dialog") == 0;
+    const bool dialogContract = wcscmp(argv[2], L"--title-dialog-contract") == 0;
+    const bool actionContract = wcscmp(argv[2], L"--title-action-contract") == 0;
+    const bool navigationContract = wcscmp(argv[2], L"--title-navigation-contract") == 0;
+    const bool captionContract = wcscmp(argv[2], L"--title-caption-contract") == 0;
+    const bool nestedActions = wcscmp(argv[2], L"--title-nested-actions") == 0;
+    const bool inlineCaption = wcscmp(argv[2], L"--title-inline-caption") == 0;
+    const bool leadingFrame = wcscmp(argv[2], L"--title-leading-frame") == 0;
+    const bool siblingTitle = wcscmp(argv[2], L"--title-sibling") == 0;
+    const bool navigationEditor = wcscmp(argv[2], L"--title-navigation-editor") == 0;
+    const bool anchoredPair = wcscmp(argv[2], L"--title-anchored-pair") == 0;
+    const bool splitIcon = wcscmp(argv[2], L"--title-split-icon") == 0;
+    const bool opposite = wcscmp(argv[2], L"--title-opposite") == 0;
+    const bool alertHeader = wcscmp(argv[2], L"--title-alert-header") == 0;
+    const bool popupIcon = wcscmp(argv[2], L"--title-popup-icon") == 0;
+    const bool toolRow = wcscmp(argv[2], L"--title-tool-row") == 0;
+    const bool windowHost = wcscmp(argv[2], L"--standard-window") == 0;
+    const bool standard = windowHost || wcscmp(argv[2], L"--title-standard") == 0;
+    const bool splitPane = wcscmp(argv[2], L"--title-split-pane") == 0;
+    const bool stackContract = rootDialog || splitPane || standard || toolRow || popupIcon || alertHeader || opposite || splitIcon || anchoredPair || navigationEditor || siblingTitle || leadingFrame || inlineCaption || nestedActions || captionContract || navigationContract || actionContract || dialogContract || rowContract || wcscmp(argv[2], L"--stackpanel-contract") == 0;
     const bool reparentContract = wcscmp(argv[2], L"--reparent-contract") == 0;
     const bool stackOrderContract = wcscmp(argv[2], L"--stack-order-contract") == 0;
-    const bool leftContract = wcscmp(argv[2], L"--left-contract") == 0;
-    const bool orderContract = wcscmp(argv[2], L"--order-contract") == 0 || stackOrderContract || leftContract;
+    const bool orderContract = wcscmp(argv[2], L"--order-contract") == 0 || stackOrderContract;
     const bool titleContract = wcscmp(argv[2], L"--title-contract") == 0;
     const bool passiveContract = wcscmp(argv[2], L"--paint-observer-contract") == 0;
     const bool paintContract = wcscmp(argv[2], L"--paint-contract") == 0 || passiveContract;
@@ -661,6 +746,17 @@ int wmain(int argc, wchar_t **argv) {
                       << "; native244Rva="
                       << reinterpret_cast<uintptr_t>(nativeTable[0x244 / 4]) - reinterpret_cast<uintptr_t>(gf)
                       << std::endl;
+        if (type && !wcscmp(type, L"IGFFrame")) {
+            constexpr GUID filtersId{0x85675a56,0xf6f5,0x4d26,{0x83,0x34,0x88,0x8f,0xf3,0x1d,0xde,0x43}};
+            ComPtr<IUnknown> filters;
+            if (SUCCEEDED(element->QueryInterface(filtersId, &filters)) && filters) {
+                auto table = *reinterpret_cast<void***>(filters.Get());
+                auto offset = [&](void* p) { return reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(gf); };
+                if (Readable(table, 9 * sizeof(void*)))
+                    std::cout << "frameFilters=" << std::hex << offset(table) << " add=" << offset(table[7])
+                              << " remove=" << offset(table[8]) << std::endl;
+            }
+        }
         constexpr GUID frameInterfaces[]{
             {0x0bfbd0c8, 0x507b, 0x46dc, {0xbc, 0x8c, 0xd6, 0x8a, 0xf3, 0xba, 0xf2, 0x98}},
             {0xa5dff81a, 0xb003, 0x4967, {0xa2, 0x86, 0x87, 0xeb, 0x38, 0x04, 0x1c, 0x7c}},
@@ -720,13 +816,15 @@ int wmain(int argc, wchar_t **argv) {
                 if (identities.size() == 3)
                     SystemButtonTransactions(gf, element.Get());
             }
-            if (stackContract)
-                StackPanelTransactions(gf, element.Get());
+            if (splitPane)
+                txsplittest::Run(gf, element.Get());
+            else if (standard)
+                txstandardtest::Run(gf, element.Get(), windowHost);
+            else if (stackContract)
+                StackPanelTransactions(gf, element.Get(), rowContract, dialogContract, actionContract, navigationContract, captionContract, nestedActions, inlineCaption, leadingFrame, siblingTitle, navigationEditor, anchoredPair, splitIcon, opposite, alertHeader, popupIcon, toolRow, rootDialog);
             if (reparentContract)
                 txreparent::Run(gf, element.Get());
-            if (leftContract)
-                txlefttest::Run(gf, element.Get());
-            else if (stackOrderContract)
+            if (stackOrderContract)
                 txstacktest::Run(gf, element.Get());
             else if (orderContract)
                 txordertest::Run(gf, element.Get());

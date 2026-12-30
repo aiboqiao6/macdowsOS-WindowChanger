@@ -1,4 +1,5 @@
 #include "adapter-api.h"
+#include "adapter-owner-watch.h"
 #include "embedded-frame.h"
 #include <commctrl.h>
 #include <windowsx.h>
@@ -7,6 +8,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
@@ -25,7 +27,7 @@ using namespace winrt;
 namespace x = Windows::UI::Xaml;
 namespace c = x::Controls;
 constexpr UINT_PTR SubclassId = 0x4d435557;
-constexpr double Inset = 84;
+constexpr double Inset = styler::EmbeddedInset;
 void Debug(const char *stage, int button, POINT p = {}) {
     HMODULE self{};
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -48,16 +50,15 @@ struct Layout {
     x::FrameworkElement back{nullptr};
 };
 void Collect(x::DependencyObject const &node, x::UIElement const &root, std::wstring_view title,
-             std::vector<c::Grid> &titles, std::vector<x::FrameworkElement> &backs, int depth = 0) {
+             std::vector<c::Grid> &titles, std::vector<x::FrameworkElement> &backs, double band, int depth = 0) {
     if (!node || depth > 18)
         return;
     if (auto e = node.try_as<x::FrameworkElement>(); e) {
         auto p = e.TransformToVisual(root).TransformPoint({0, 0});
-        if (p.Y > 64 || e.Visibility() != x::Visibility::Visible)
+        if (p.Y >= band || e.Visibility() != x::Visibility::Visible)
             return;
-        if (auto grid = e.try_as<c::Grid>(); grid && p.X >= 0 && p.X <= 128 && std::abs(p.Y) < 2 &&
-                                             grid.ActualWidth() > 300 && grid.ActualHeight() >= 24 &&
-                                             grid.ActualHeight() <= 64) {
+        if (auto grid = e.try_as<c::Grid>(); grid && p.X >= 0 && std::abs(p.Y) < 2 &&
+                                             grid.ActualWidth() > 0 && grid.ActualHeight() > 0) {
             for (auto child : grid.Children())
                 if (auto text = child.try_as<c::TextBlock>(); text && text.Visibility() == x::Visibility::Visible &&
                                                               std::wstring_view(text.Text()) == title &&
@@ -66,8 +67,8 @@ void Collect(x::DependencyObject const &node, x::UIElement const &root, std::wst
                     break;
                 }
         }
-        if (e.try_as<c::Primitives::ButtonBase>() && p.X >= 0 && p.X < 64 && p.Y >= 0 && p.Y < 32 &&
-            e.ActualWidth() >= 16 && e.ActualWidth() <= 64 && e.ActualHeight() >= 16 && e.ActualHeight() <= 48) {
+        if (e.try_as<c::Primitives::ButtonBase>() && p.X >= 0 && p.Y >= 0 &&
+            e.ActualWidth() > 0 && e.ActualHeight() > 0) {
             std::wstring name = x::Automation::AutomationProperties::GetName(e).c_str();
             std::transform(name.begin(), name.end(), name.begin(), towlower);
             if (name == L"back" || name == L"go back" || name == L"返回" || name == L"后退")
@@ -76,11 +77,11 @@ void Collect(x::DependencyObject const &node, x::UIElement const &root, std::wst
     }
     int count = x::Media::VisualTreeHelper::GetChildrenCount(node);
     for (int i = 0; i < count; i++)
-        Collect(x::Media::VisualTreeHelper::GetChild(node, i), root, title, titles, backs, depth + 1);
+        Collect(x::Media::VisualTreeHelper::GetChild(node, i), root, title, titles, backs, band, depth + 1);
 }
 Layout Find(HWND target) {
     auto frame = reinterpret_cast<HWND>(GetPropW(target, styler::EmbeddedFrameProperty));
-    if (!styler::EmbeddedCore(target, frame))
+    if (!styler::EmbeddedCore(target, frame) || GetAncestor(target, GA_ROOT) != frame)
         return {};
     auto current = x::Window::Current();
     if (!current)
@@ -97,15 +98,23 @@ Layout Find(HWND target) {
     GetWindowTextW(frame, title, 1024);
     std::vector<c::Grid> titles;
     std::vector<x::FrameworkElement> backs;
-    Collect(result.root, result.root, title, titles, backs);
+    auto view = Windows::ApplicationModel::Core::CoreApplication::GetCurrentView();
+    const double band = view.TitleBar().Height();
+    if (!(band > 0) || !title[0]) return {};
+    Collect(result.root, result.root, title, titles, backs, band);
     if (titles.size() != 1 || backs.size() != 1)
         return {};
     result.title = titles[0];
     result.back = backs[0];
+    const auto point = result.back.TransformToVisual(result.root).TransformPoint({0, 0});
+    const double extent = std::max(band, result.title.ActualHeight());
+    if (point.Y + result.back.ActualHeight() > extent || point.X + result.back.ActualWidth() + Inset >
+        current.Bounds().Width) return {};
     for (auto node = x::Media::VisualTreeHelper::GetParent(result.back); node;
          node = x::Media::VisualTreeHelper::GetParent(node)) {
         auto e = node.try_as<x::FrameworkElement>();
-        if (!e || e.ActualHeight() > 64 || e.ActualWidth() > 160)
+        if (!e || e == result.title || e.ActualHeight() > extent ||
+            e.ActualWidth() + Inset > current.Bounds().Width)
             break;
         if (auto grid = e.try_as<c::Grid>(); grid && grid.ActualHeight() >= result.back.ActualHeight() &&
                                              grid.ActualWidth() >= result.back.ActualWidth())
@@ -173,8 +182,9 @@ struct Saved {
 struct State {
     HWND target{}, frame{}, owner{};
     HANDLE process{};
-    UINT_PTR timer{};
-    ULONGLONG started{};
+    styler::AdapterOwnerWatch watch;
+
+
     Layout layout;
     std::vector<Saved> saved;
     std::vector<std::pair<x::FrameworkElement, event_token>> unloads;
@@ -186,7 +196,8 @@ struct State {
 LRESULT CALLBACK Subclass(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 void Release(State *s) {
     s->busy = true;
-    KillTimer(s->target, s->timer);
+    s->watch.Stop();
+    RemovePropW(s->target, styler::AttachTimingProperty);
     RemoveWindowSubclass(s->target, Subclass, SubclassId);
     if (s->pressed >= 0 && GetCapture() == s->target)
         ReleaseCapture();
@@ -230,6 +241,10 @@ void Release(State *s) {
             s->layout.root.UpdateLayout();
     } catch (...) {
     }
+    if (GetPropW(s->frame, styler::AdapterProperty) == HANDLE(styler::ApplicationFrameAdapter))
+        styler::ReleasePartner(s->frame, s->owner, GetPropW(s->frame, styler::OwnerLeaseProperty));
+    for (auto key : styler::SlotProperties)
+        RemovePropW(s->target, key);
     for (auto property :
          {styler::OwnerProperty, styler::InlineProperty, styler::AdapterProperty, styler::EmbeddedInsetProperty,
           styler::EmbeddedFrameProperty, styler::EmbeddedCaptionTopProperty, styler::EmbeddedCaptionHeightProperty})
@@ -249,16 +264,7 @@ bool Ready(State *s) {
 int Hit(State *s, POINT screen) {
     if (GetPropW(s->frame, styler::OwnerProperty) != s->owner)
         return -1;
-    int top = int(reinterpret_cast<INT_PTR>(GetPropW(s->target, styler::EmbeddedCaptionTopProperty))) - 1;
-    int height = int(reinterpret_cast<INT_PTR>(GetPropW(s->target, styler::EmbeddedCaptionHeightProperty))) - 1;
-    ScreenToClient(s->frame, &screen);
-    if (top < 0 || height <= 0 || screen.y < top || screen.y >= top + height)
-        return -1;
-    for (int i = 0; i < 3; i++)
-        if (screen.x >= MulDiv(8 + i * 20, GetDpiForWindow(s->frame), 96) &&
-            screen.x < MulDiv(28 + i * 20, GetDpiForWindow(s->frame), 96))
-            return i;
-    return -1;
+    return styler::EmbeddedHit(s->target, s->frame, screen);
 }
 bool Enabled(State *s, int button) {
     if (!IsWindowEnabled(s->frame))
@@ -291,7 +297,7 @@ void WatchInput(State *s) {
             auto p = PointerPosition(s, args);
             int hit = Hit(s, p);
             Debug("pointer down", hit, p);
-            if (hit >= 0 && Enabled(s, hit)) {
+            if (hit >= 0 && Enabled(s, hit) && args.CurrentPoint().Properties().IsLeftButtonPressed()) {
                 s->pressed = hit;
                 args.Handled(true);
                 s->input.SetPointerCapture();
@@ -357,7 +363,7 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
     if (m == styler::QueryMessage())
         return Ready(s) ? styler::Acknowledged : 0;
     if (m == styler::DetachMessage()) {
-        if (reinterpret_cast<HWND>(wp) != s->owner)
+        if (reinterpret_cast<HWND>(wp) != s->owner || !s->watch.Matches(lp))
             return 0;
         if (s->busy)
             return styler::TransitionBusy;
@@ -365,14 +371,14 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
         return styler::Acknowledged;
     }
     if (m == TreeChanged()) {
-        if (!Ready(s))
+        if (!s->busy && !Ready(s))
             Release(s);
         return 0;
     }
-    if (m == WM_TIMER && wp == s->timer) {
-        if (!Ready(s) || !styler::EmbeddedCore(w, s->frame) || !IsWindow(s->owner) ||
-            WaitForSingleObject(s->process, 0) != WAIT_TIMEOUT ||
-            (GetTickCount64() - s->started > 3000 && GetPropW(s->frame, styler::OwnerProperty) != s->owner))
+    if (s->watch.Take(m, wp, lp)) {
+        if (s->busy)
+            s->watch.Defer();
+        else
             Release(s);
         return 0;
     }
@@ -383,7 +389,7 @@ LRESULT CALLBACK Subclass(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_
     return DefSubclassProc(w, m, wp, lp);
 }
 } // namespace
-extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler::AdapterContextV1 *c) {
+extern "C" __declspec(dllexport) DWORD WINAPI MacdowsTitleLayoutProbeV1(const styler::AdapterContextV1 *c) {
     if (!styler::ValidContext(c))
         return ERROR_INVALID_PARAMETER;
     try {
@@ -392,14 +398,14 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterProbeV1(const styler
         return ERROR_NOT_SUPPORTED;
     }
 }
-extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const styler::AdapterContextV1 *c) {
+extern "C" __declspec(dllexport) DWORD WINAPI MacdowsTitleLayoutAttachV1(const styler::AdapterContextV1 *c) {
     if (!styler::ValidContext(c))
         return ERROR_INVALID_PARAMETER;
     auto s = new State;
     s->target = c->window;
     s->owner = c->owner;
     s->frame = reinterpret_cast<HWND>(GetPropW(c->window, styler::EmbeddedFrameProperty));
-    s->started = GetTickCount64();
+
     try {
         s->layout = Find(c->window);
         if (!s->layout.title) {
@@ -445,8 +451,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI MacdowsAdapterAttachV1(const style
                 PostMessageW(w, TreeChanged(), 0, 0);
             }));
         WatchInput(s);
-        s->timer = SetTimer(s->target, reinterpret_cast<UINT_PTR>(s), 750, nullptr);
-        if (!s->timer || !SetPropW(s->target, styler::OwnerProperty, s->owner) ||
+
+        if (!s->watch.Start(s->target, s->process, s->owner, false) || !SetPropW(s->target, styler::OwnerProperty, s->owner) ||
             !SetPropW(s->target, styler::EmbeddedInsetProperty, reinterpret_cast<HANDLE>(UINT_PTR(Inset))) ||
             !SetPropW(s->target, styler::AdapterProperty, reinterpret_cast<HANDLE>(c->adapterId)) ||
             !SetPropW(s->target, styler::InlineProperty, reinterpret_cast<HANDLE>(UINT_PTR(7))))

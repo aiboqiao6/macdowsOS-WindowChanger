@@ -1,0 +1,65 @@
+{
+  "productName": "TitleGridCheck",
+  "version": "0.1.0",
+  "identifier": "org.macdows.titlegridcheck",
+  "build": {
+    "frontendDist": "../../out/tauri-title/page"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Title grid",
+        "width": 760,
+        "height": 440,
+        "visible": false,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "creator-check",
+          "windows": ["main", "editor"],
+          "permissions": ["core:webview:allow-create-webview-window", "core:window:allow-hide"]
+        },
+        {
+          "identifier": "creator-child",
+          "windows": ["editor", "sheet"],
+          "permissions": ["core:default", "core:window:allow-show", "core:window:allow-close"]
+        },
+        {
+          "identifier": "dialog-check",
+          "windows": ["dialog"],
+          "permissions": ["core:default", "core:window:allow-show", "core:window:allow-close", "core:webview:allow-set-webview-zoom", "core:window:allow-set-decorations"]
+        },
+        {
+          "identifier": "title-check",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:default",
+            "core:window:allow-show",
+            "core:window:allow-close",
+            "core:window:allow-minimize",
+            "core:window:allow-unminimize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-set-fullscreen",
+            "core:window:allow-set-maximizable",
+            "core:window:allow-set-minimizable",
+            "core:window:allow-start-dragging",
+            "core:webview:allow-set-webview-zoom", "core:window:allow-set-decorations"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../out/tauri-title/test.ico"
+    ]
+  }
+}

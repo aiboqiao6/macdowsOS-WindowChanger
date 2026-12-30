@@ -1,0 +1,1348 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32"><Configuration>Debug</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32"><Configuration>Release</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <!-- VS applies this before loading project items, including imported items. -->
+    <ReplaceWildcardsInProjectItems>true</ReplaceWildcardsInProjectItems>
+    <Keyword>MakeFileProj</Keyword>
+    <ProjectGuid>{36EDB365-03FE-4221-AE42-A1E2CD9A3ED1}</ProjectGuid>
+    <ProjectName>macdowsOS WindowChanger</ProjectName>
+    <RootNamespace>macdowsOSWindowChanger</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Makefile</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <StylerRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))\</StylerRoot>
+    <StylerSource>$(ProjectDir)</StylerSource>
+    <StylerBuild>$(StylerSource)out\vs-$(Platform)\</StylerBuild>
+    <OutDir>$(StylerBuild)$(Configuration)\</OutDir>
+    <IntDir>$(StylerRoot)out\msbuild\$(Platform)\$(Configuration)\</IntDir>
+    <BuildScript>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(StylerRoot)build.ps1&quot; -Architecture $(Platform) -Configuration $(Configuration)</BuildScript>
+    <BuildScript Condition="'$(Platform)'=='x64'">$(BuildScript) -WithX86</BuildScript>
+    <NMakeBuildCommandLine>$(BuildScript)</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(BuildScript) -Action Rebuild</NMakeReBuildCommandLine>
+    <NMakeCleanCommandLine>$(BuildScript) -Action Clean</NMakeCleanCommandLine>
+    <NMakeOutput>$(OutDir)WindowStyler.exe</NMakeOutput>
+    <NMakePreprocessorDefinitions>UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;$(NMakePreprocessorDefinitions)</NMakePreprocessorDefinitions>
+    <NMakeIncludeSearchPath>$(StylerSource);$(StylerSource)ui\native;$(StylerSource)out\winui3-sdk;$(NMakeIncludeSearchPath)</NMakeIncludeSearchPath>
+    <AdditionalOptions>/std:c++20 /utf-8 $(AdditionalOptions)</AdditionalOptions>
+    <LocalDebuggerCommand>$(NMakeOutput)</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="InlineCaptionRow.qml" />
+    <None Include="WindowChangerDragTitle.pas" />
+    <None Include="admin.manifest" />
+    <None Include="app.manifest" />
+    <ClInclude Include="caption-colors.h" />
+    <ClInclude Include="caption-geometry.h" />
+    <ClInclude Include="cef-views-title.h" />
+    <None Include="desktop.runtimeconfig.json" />
+    <None Include="dom-title-layout.mjs" />
+    <ClCompile Include="duilib-shared-inline.cpp" />
+    <ClInclude Include="duilib-shared.h" />
+    <ClInclude Include="caption-surface.h" />
+    <None Include="electron-split.mjs" />
+    <None Include="caption-activation.mjs" />
+    <None Include="electron-workbench.mjs" />
+    <None Include="iced_title.rs" />
+    <ClInclude Include="installed-shortcut-capture.h" />
+    <ClCompile Include="installed-window-probe.cpp" />
+    <ClInclude Include="installed-window-proof.h" />
+    <ClInclude Include="island-desktop-caption.h" />
+    <ClInclude Include="island-drag-caption.h" />
+    <ClCompile Include="island-inline.cpp" />
+    <ClInclude Include="island-roots.h" />
+    <ClCompile Include="island-title-check.cpp" />
+    <ClInclude Include="island-title.h" />
+    <ClInclude Include="juce-title.h" />
+    <ClInclude Include="gtk-title.h" />
+    <ClInclude Include="gtk-title-css.h" />
+    <ClCompile Include="isolated-desktop-runner.cpp" />
+    <None Include="managed-restore.cs" />
+    <ClInclude Include="mfc-mdi-document.h" />
+    <ClCompile Include="mfc-mdi-inline.cpp" />
+    <ClInclude Include="mfc-pane-title.h" />
+    <ClInclude Include="mfc-ribbon-document.h" />
+    <ClCompile Include="mfc-ribbon-inline.cpp" />
+    <ClInclude Include="mfc-ribbon-live.h" />
+    <ClInclude Include="mfc-ribbon-role.h" />
+    <ClInclude Include="mfc-ribbon-title.h" />
+    <ClInclude Include="mfc-title-events.h" />
+    <ClInclude Include="miaoui-title.h" />
+    <ClInclude Include="native-caption-access.h" />
+    <ClInclude Include="native-caption-input.h" />
+    <ClInclude Include="native-dwm-caption.h" />
+    <ClInclude Include="host-dwm-route.h" />
+    <ClInclude Include="native-composed-frame.h" />
+    <ClInclude Include="native-caption-frame.h" />
+    <ClInclude Include="native-display-events.h" />
+    <ClInclude Include="native-frame-link.h" />
+    <ClInclude Include="native-menu-paint.h" />
+    <ClInclude Include="native-style-view.h" />
+    <ClInclude Include="native-zoom-menu.h" />
+    <ClInclude Include="core-presenter-session.h" />
+    <ClInclude Include="native-ribbon-surface.h" />
+    <ClInclude Include="native-toolbar-lights.h" />
+    <ClInclude Include="qt-composite-title.h" />
+    <ClInclude Include="win32-ribbon-lane.h" />
+    <ClInclude Include="windows-ribbon-session.h" />
+    <ClInclude Include="xaml-light.h" />
+    <ClInclude Include="caption-light.h" />
+    <ClInclude Include="outer-title.h" />
+    <ClCompile Include="netui-document-inline.cpp" />
+    <ClInclude Include="netui-document.h" />
+    <ClInclude Include="netui-file-page.h" />
+    <ClInclude Include="netui-floating.h" />
+    <ClInclude Include="netui-tree.h" />
+    <ClInclude Include="nonclient-frame.h" />
+    <ClInclude Include="original-title-layout.h" />
+    <ClCompile Include="qt-inline.cpp" />
+    <ClInclude Include="qt-live-dock.h" />
+    <ClInclude Include="qt-mdi-commands.h" />
+    <ClInclude Include="qt-mdi-document.h" />
+    <ClCompile Include="qt-mdi-plugin.cpp" />
+    <None Include="qt-mdi-plugin.json" />
+    <ClInclude Include="qt-mdi-session.h" />
+    <ClInclude Include="qt-mdi-title.h" />
+    <ClCompile Include="qt-quick-inline.cpp" />
+    <ClInclude Include="qt-stock-dock.h" />
+    <ClInclude Include="qt-title-leases.h" />
+    <ClInclude Include="qt-title-light.h" />
+    <ClCompile Include="system-caption-host.cpp" />
+    <ClCompile Include="title-capability-probe.cpp" />
+    <ClCompile Include="txgui-split-inline.cpp" />
+    <ClInclude Include="txgui-title.h" />
+    <ClInclude Include="txgui-window.h" />
+    <None Include="vue-title.mjs" />
+    <ClInclude Include="win32-awt-menu.h" />
+    <ClInclude Include="win32-frame-role.h" />
+    <ClInclude Include="win32-mdi-caption.h" />
+    <ClCompile Include="win32-mdi-inline.cpp" />
+    <ClInclude Include="win32-mdi-title.h" />
+    <ClInclude Include="win32-mdi-workspace.h" />
+    <ClCompile Include="win32-menu-inline.cpp" />
+    <ClInclude Include="windows-ribbon-title.h" />
+    <ClCompile Include="winforms-mdi.cpp" />
+    <ClInclude Include="winui3-caption-buttons.h" />
+    <ClInclude Include="winui3-editor-close.h" />
+    <ClInclude Include="winui3-initial-path.h" />
+    <ClCompile Include="winui3-inline.cpp" />
+    <ClInclude Include="winui3-mixed-title.h" />
+    <ClInclude Include="winui3-navigation.h" />
+    <ClInclude Include="winui3-presenter-drag.h" />
+    <ClInclude Include="winui3-tab-route.h" />
+    <ClInclude Include="winui3-titlebar.h" />
+    <ClInclude Include="wms-mapped-art.h" />
+    <ClInclude Include="wms-mapped-buttons.h" />
+    <ClInclude Include="wms-subview-title.h" />
+    <None Include="wpf-caption-suppression.cs" />
+    <None Include="wpf-click-title.cs" />
+    <None Include="wpf-embedded-title.cs" />
+    <None Include="wpf-group-title.cs" />
+    <None Include="wpf-image-title.cs" />
+    <ClCompile Include="wpf-inline.cpp" />
+    <None Include="wpf-inline.cs" />
+    <None Include="wpf-native-caption.cs" />
+    <None Include="qt-host-start.cs" />
+    <None Include="wms-inline.cs" />
+    <None Include="wpf-light.cs" />
+    <None Include="wpf-ribbon.cs" />
+    <None Include="wpf-stock-frame.cs" />
+    <ClInclude Include="xui-caption.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="duilib-title\dui-title.h" />
+    <ClInclude Include="duilib-title\nim-layered-surface.h" />
+    <ClInclude Include="duilib-title\nim-title.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="flutter-title\inline_window_caption.dart" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="qt-host\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="qt-variants\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="swing-title\MetalRootTitle.java" />
+    <None Include="swing-title\SwingTitle.java" />
+    <None Include="swing-title\WindowPress.java" />
+    <ClCompile Include="swing-title\window-press.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="third_party\minhook\LICENSE.txt" />
+    <None Include="third_party\minhook\provenance.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="third_party\minhook\include\MinHook.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="third_party\minhook\src\buffer.c" />
+    <ClInclude Include="third_party\minhook\src\buffer.h" />
+    <None Include="third_party\minhook\src\hook.c" />
+    <None Include="third_party\minhook\src\trampoline.c" />
+    <ClInclude Include="third_party\minhook\src\trampoline.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="third_party\minhook\src\hde\hde32.c" />
+    <ClInclude Include="third_party\minhook\src\hde\hde32.h" />
+    <None Include="third_party\minhook\src\hde\hde64.c" />
+    <ClInclude Include="third_party\minhook\src\hde\hde64.h" />
+    <ClInclude Include="third_party\minhook\src\hde\pstdint.h" />
+    <ClInclude Include="third_party\minhook\src\hde\table32.h" />
+    <ClInclude Include="third_party\minhook\src\hde\table64.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="winforms-title\DockedFrame.cs" />
+    <None Include="winforms-title\DocumentTitle.cs" />
+    <None Include="winforms-title\Entry.cs" />
+    <None Include="winforms-title\Fixture.cs" />
+    <None Include="winforms-title\Fixture.csproj" />
+    <None Include="winforms-title\NotificationFrame.cs" />
+    <None Include="winforms-title\FormsLight.cs" />
+    <None Include="winforms-title\NotificationTitle.cs" />
+    <None Include="winforms-title\TitleStrip.cs" />
+    <None Include="winforms-title\UltraFloatingTitle.cs" />
+    <None Include="winforms-title\UltraRibbonTitle.cs" />
+    <None Include="winforms-title\WinFormsTitle.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wpf\Program.cs" />
+    <None Include="wpf\WpfStyleTargets.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wpf-adapter\MacdowsWpfCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\.github\workflows\build.yml" />
+    <None Include="..\..\build.ps1" />
+    <None Include=".gitignore" />
+    <None Include="CMakeLists.txt" />
+    <None Include="archive-universal.py" />
+    <None Include="build.ps1" />
+    <None Include="chromium_views_prepare.py" />
+    <None Include="development-tools.ps1" />
+    <None Include="package-original-frameworks.ps1" />
+    <None Include="package-title-registry.ps1" />
+    <None Include="archive-retired-runtime.ps1" />
+    <None Include="package-host-sources.json" />
+    <None Include="WindowChangerDwm.cmake" />
+    <None Include="Build-QtHost.ps1" />
+    <None Include="New-HostShortcuts.ps1" />
+    <None Include="New-WmsLayout.ps1" />
+    <None Include="package-universal.ps1" />
+    <None Include="prepare-winui3-sdk.ps1" />
+    <None Include="screenshot-all.ps1" />
+    <None Include="screenshot-check.ps1" />
+    <None Include="tk_title.py" />
+    <None Include="gtk_title_css.py" />
+    <None Include="verify-installed-client-pixels.ps1" />
+    <None Include="verify-installed-restoration.ps1" />
+    <None Include="verify-installed-windows.ps1" />
+    <None Include="wms_prepare.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="duilib-title\factory.cmake" />
+    <None Include="duilib-title\flow_skin.py" />
+    <None Include="duilib-title\nim_prepare.py" />
+    <None Include="duilib-title\nim_skin.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="flutter-title\window-manager-0.3.9-owned.cmake" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="swing-title\CMakeLists.txt" />
+    <None Include="swing-title\build.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="auto-manage.h" />
+    <ClCompile Include="controller-settings.cpp" />
+    <ClInclude Include="controller-settings.h" />
+    <ClCompile Include="controller.cpp" />
+    <ClInclude Include="deferred-window-events.h" />
+    <ClInclude Include="files-alert.h" />
+    <ClInclude Include="frontend-protocol.h" />
+    <ClInclude Include="window-rules.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\窗口适配交接.md" />
+    <None Include="..\..\LICENSE.txt" />
+    <None Include="..\..\README.md" />
+    <None Include="..\..\TODO.md" />
+    <None Include="..\..\窗口架构探测明细.md" />
+    <None Include="..\..\TODO-history.md" />
+    <None Include="README.md" />
+    <None Include="compatibility-2026-10-30.md" />
+    <None Include="compatibility-v10-2026-10-31.md" />
+    <None Include="compatibility-v11-2026-10-31.md" />
+    <None Include="compatibility-v12-2026-11-01.md" />
+    <None Include="compatibility-v13-2026-11-01.md" />
+    <None Include="compatibility-v2-2026-10-30.md" />
+    <None Include="compatibility-v3-2026-10-30.md" />
+    <None Include="compatibility-v4-2026-10-30.md" />
+    <None Include="compatibility-v5-2026-10-30.md" />
+    <None Include="compatibility-v6-2026-10-30.md" />
+    <None Include="compatibility-v7-2026-10-31.md" />
+    <None Include="compatibility-v8-2026-10-31.md" />
+    <None Include="compatibility-v9-2026-10-31.md" />
+    <None Include="original-frameworks.md" />
+    <None Include="release-v31.md" />
+    <None Include="release-v32.md" />
+    <None Include="release-v33.md" />
+    <None Include="release-v34.md" />
+    <None Include="release-v42.md" />
+    <None Include="research\avalonia-adapter\README.md" />
+    <None Include="research\cef-title\README.md" />
+    <None Include="research\composition-check\README.md" />
+    <None Include="research\electron-fixture\README.md" />
+    <None Include="research\frameworks-v11.md" />
+    <None Include="research\frameworks-v12.md" />
+    <None Include="research\frameworks-v13.md" />
+    <None Include="research\frameworks-v14.md" />
+    <None Include="research\frameworks-v15.md" />
+    <None Include="research\frameworks-v16.md" />
+    <None Include="research\frameworks-v17.md" />
+    <None Include="research\frameworks-v18.md" />
+    <None Include="research\frameworks-v19.md" />
+    <None Include="research\frameworks-v20.md" />
+    <None Include="research\frameworks-v21.md" />
+    <None Include="research\frameworks-v22.md" />
+    <None Include="research\frameworks-v23.md" />
+    <None Include="research\frameworks-v24.md" />
+    <None Include="research\frameworks-v25.md" />
+    <None Include="research\frameworks-v26.md" />
+    <None Include="research\frameworks-v27.md" />
+    <None Include="research\frameworks-v28.md" />
+    <None Include="research\frameworks-v29.md" />
+    <None Include="research\frameworks-v30.md" />
+    <None Include="research\frameworks-v9.md" />
+    <None Include="research\qt-title-inventory\README.md" />
+    <None Include="research\ultra-title\README.md" />
+    <None Include="research\visual-studio-title\README.md" />
+    <None Include="research\winui3-probe\native-island.md" />
+    <None Include="research\winui3-probe\title-read.md" />
+    <None Include="research\wms-local\README.md" />
+    <None Include="research\wpf-group-title\README.md" />
+    <None Include="sdk\README.md" />
+    <None Include="startup-bridge\README.md" />
+    <None Include="universal-runtime.md" />
+    <None Include="verification-qt-ui.md" />
+    <None Include="verification-universal.md" />
+    <None Include="verification-v31.md" />
+    <None Include="verification-v32.md" />
+    <None Include="verification-v33.md" />
+    <None Include="verification-v34.md" />
+    <None Include="verification-v36.md" />
+    <None Include="verification-v37.md" />
+    <None Include="verification-v38.md" />
+    <None Include="verification-v39.md" />
+    <None Include="verification-v40.md" />
+    <None Include="verification-v41.md" />
+    <None Include="verification-v42.md" />
+    <None Include="verification-v43.md" />
+    <None Include="verification-v44.md" />
+    <None Include="verification-v45.md" />
+    <None Include="verification-v46.md" />
+    <None Include="verification-v47.md" />
+    <None Include="verification-v48.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\check-bootstrap-dialogs.py" />
+    <None Include="research\check-tk-title.ps1" />
+    <None Include="research\classify-xaml-hosts.py" />
+    <None Include="research\collect-software-coverage.ps1" />
+    <None Include="research\collect-window-types.ps1" />
+    <None Include="research\device-classes.py" />
+    <None Include="research\confirm-deep-families.py" />
+    <None Include="research\confirm-title-families.ps1" />
+    <None Include="research\group-appx-title-controls.py" />
+    <None Include="research\group-framework-inventory.py" />
+    <None Include="research\group-native-pages.py" />
+    <None Include="research\group-native-ribbon.py" />
+    <None Include="research\group-netui-titles.py" />
+    <None Include="research\inspect-framework-library.py" />
+    <None Include="research\map-appx-title-resources.py" />
+    <None Include="research\merge-deep-titles.py" />
+    <None Include="research\merge-portable-roles.py" />
+    <None Include="research\merge-title-evidence.py" />
+    <None Include="research\mfc-caption.py" />
+    <None Include="research\mfc-objects.py" />
+    <None Include="research\office-metadata.py" />
+    <None Include="research\office-readonly-profiles.py" />
+    <None Include="research\office-tree.py" />
+    <None Include="research\pdb-publics.py" />
+    <None Include="research\pe-ui-imports.ps1" />
+    <None Include="research\pe_inspect.py" />
+    <None Include="research\prepare-companion-ui.py" />
+    <None Include="research\read-activation-roles.ps1" />
+    <None Include="research\read-appx-title-resources.py" />
+    <None Include="research\read-attribute-gaps.py" />
+    <None Include="research\read-background-entries.py" />
+    <None Include="research\read-baml-titles.ps1" />
+    <None Include="research\read-bridge-titles.ps1" />
+    <None Include="research\read-burn-titles.py" />
+    <None Include="research\read-caption-elevated.ps1" />
+    <None Include="research\read-cef-views.ps1" />
+    <None Include="research\read-companion-imports.ps1" />
+    <None Include="research\read-deeper-frameworks.py" />
+    <None Include="research\read-dialog-layouts.py" />
+    <None Include="research\read-dispatch-roles.py" />
+    <None Include="research\read-driver-entries.py" />
+    <None Include="research\read-dui-dispatch.py" />
+    <None Include="research\read-entry-clr.ps1" />
+    <None Include="research\read-entry-electron-packages.py" />
+    <None Include="research\read-entry-manifests.py" />
+    <None Include="research\read-entry-tasks.py" />
+    <None Include="research\read-form-declarations.ps1" />
+    <None Include="research\read-form-frame-changes.ps1" />
+    <None Include="research\read-forms-layouts.ps1" />
+    <None Include="research\read-forms-menus.ps1" />
+    <None Include="research\read-forms-resources.ps1" />
+    <None Include="research\read-forms-ribbon-layout.ps1" />
+    <None Include="research\read-forms-ribbon.ps1" />
+    <None Include="research\read-framework-metadata.ps1" />
+    <None Include="research\read-framework-objects.py" />
+    <None Include="research\read-gui-image-kinds.py" />
+    <None Include="research\read-helper-entries.py" />
+    <None Include="research\read-host-activation.py" />
+    <None Include="research\read-host-roles.ps1" />
+    <None Include="research\read-host-title-roles.ps1" />
+    <None Include="research\read-inno-forms.py" />
+    <None Include="research\read-installer-batch.py" />
+    <None Include="research\read-launcher-titles.py" />
+    <None Include="research\read-live-tree.ps1" />
+    <None Include="research\read-maintenance-roles.py" />
+    <None Include="research\read-managed-titles.ps1" />
+    <None Include="research\read-media-entry-roles.py" />
+    <None Include="research\read-media-tasks.py" />
+    <None Include="research\read-mfc-elevated.ps1" />
+    <None Include="research\read-mui-dialogs.py" />
+    <None Include="research\read-native-title-roles.py" />
+    <None Include="research\read-navigation-rows.py" />
+    <None Include="research\read-odbc-dialogs32.ps1" />
+    <None Include="research\read-office-active.ps1" />
+    <None Include="research\read-package-gaps.ps1" />
+    <None Include="research\read-packaged-ui.py" />
+    <None Include="research\read-pending-title-resources.py" />
+    <None Include="research\read-portable-templates.py" />
+    <None Include="research\read-preview-ownership.py" />
+    <None Include="research\read-registered-targets.ps1" />
+    <None Include="research\read-registered-ui.ps1" />
+    <None Include="research\read-runtime-roles.py" />
+    <None Include="research\read-sfx-pending.py" />
+    <None Include="research\read-sfx-roles.py" />
+    <None Include="research\read-sfx-segments.py" />
+    <None Include="research\read-shortcut-windows.ps1" />
+    <None Include="research\read-skin-controls.py" />
+    <None Include="research\read-skin-views.py" />
+    <None Include="research\read-software-directories.py" />
+    <None Include="research\read-start-targets.ps1" />
+    <None Include="research\read-subscription-roles.py" />
+    <None Include="research\read-title-families.py" />
+    <None Include="research\read-title-resources.py" />
+    <None Include="research\read-txgui-class.py" />
+    <None Include="research\read-txgui-split-pane.py" />
+    <None Include="research\read-txgui-titles.py" />
+    <None Include="research\read-txgui-types.py" />
+    <None Include="research\read-txgui-window.py" />
+    <None Include="research\read-txgui-xml.py" />
+    <None Include="research\read-ui-entrypoints.ps1" />
+    <None Include="research\read-ui-resources.py" />
+    <None Include="research\read-unclassified-titles.py" />
+    <None Include="research\read-update-resources.py" />
+    <None Include="research\read-vcl-title-roles.py" />
+    <None Include="research\read-vcl-titles.py" />
+    <None Include="research\read-views-pair.ps1" />
+    <None Include="research\read-wpf-companions.ps1" />
+    <None Include="research\read-wrapper-roles.py" />
+    <None Include="research\read-xaml-structure.py" />
+    <None Include="research\read-xaml-tab-owner.ps1" />
+    <None Include="research\read-xaml-titles.py" />
+    <None Include="research\reconcile-directory-roles.py" />
+    <None Include="research\reconcile-entry-events.py" />
+    <None Include="research\reconcile-update-layouts.py" />
+    <None Include="research\review-deeper-frameworks.ps1" />
+    <None Include="research\review-extension-titles.py" />
+    <None Include="research\review-window-roles.ps1" />
+    <None Include="research\summarize-software-coverage.ps1" />
+    <None Include="research\test-avalonia-inline.ps1" />
+    <None Include="research\test-framework-readonly.ps1" />
+    <None Include="research\test-office-readonly-profiles.py" />
+    <None Include="research\test-txgui-actions.ps1" />
+    <None Include="research\test-txgui-order.ps1" />
+    <None Include="research\test-txgui-paint.ps1" />
+    <None Include="research\test-txgui-title.ps1" />
+    <None Include="research\test-txgui-tree-check.ps1" />
+    <None Include="research\test-views-live.ps1" />
+    <None Include="research\tk-grid-title.py" />
+    <None Include="research\tk-installed-title.py" />
+    <None Include="research\tk-window-roles.pyw" />
+    <None Include="research\txgui-callbacks.py" />
+    <None Include="research\txgui-tree-check.ps1" />
+    <None Include="research\verify-auto-all.ps1" />
+    <None Include="research\verify-client-overlay.py" />
+    <None Include="research\verify-controller-matrix.ps1" />
+    <None Include="research\verify-controller.ps1" />
+    <None Include="research\verify-owned-popup-first-frame.py" />
+    <None Include="research\verify-owned-popup-resize.py" />
+    <None Include="research\views-read.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\ahk-title\Form.ahk" />
+    <None Include="research\ahk-title\observe.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\autoit-title\Form.au3" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\avalonia-adapter\Backend.csproj" />
+    <None Include="research\avalonia-adapter\Bridge.csproj" />
+    <None Include="research\avalonia-adapter\CMakeLists.txt" />
+    <None Include="research\avalonia-adapter\backend.cs" />
+    <None Include="research\avalonia-adapter\bridge.cs" />
+    <ClCompile Include="research\avalonia-adapter\native.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\avalonia-fixture\Fixture.csproj" />
+    <None Include="research\avalonia-fixture\MainView.cs" />
+    <None Include="research\avalonia-fixture\Program.cs" />
+    <None Include="research\avalonia-fixture\ReviewController.cs" />
+    <None Include="research\avalonia-fixture\ReviewTitles.cs" />
+    <None Include="research\avalonia-fixture\TitleBar.cs" />
+    <None Include="research\avalonia-fixture\review.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="research\awt-title\FrameCheck.cpp" />
+    <None Include="research\awt-title\FrameProbe.java" />
+    <ClCompile Include="research\awt-title\ViewerMenu.cpp" />
+    <None Include="research\awt-title\check-viewer.ps1" />
+    <None Include="research\awt-title\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\burn-title\BurnView.cs" />
+    <None Include="research\burn-title\FrameStartup.cs" />
+    <None Include="research\burn-title\LiveFrame.cs" />
+    <ClCompile Include="research\burn-title\ThemeTitle.cpp" />
+    <None Include="research\burn-title\WpfFrame.cs" />
+    <None Include="research\burn-title\check-views.ps1" />
+    <None Include="research\burn-title\check-wpf.ps1" />
+    <None Include="research\burn-title\check.ps1" />
+    <None Include="research\burn-title\samples.py" />
+    <None Include="research\burn-title\stage-views.py" />
+    <None Include="research\burn-title\stock-baseline.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\cef-title\CMakeLists.txt" />
+    <None Include="research\cef-title\check-frame.py" />
+    <None Include="research\cef-title\check-local.ps1" />
+    <ClCompile Include="research\cef-title\main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\composition-check\CMakeLists.txt" />
+    <None Include="research\composition-check\check-qt.ps1" />
+    <ClCompile Include="research\composition-check\main.cpp" />
+    <ClCompile Include="research\composition-check\qt-title.cpp" />
+    <ClCompile Include="research\composition-check\window-stream.cpp" />
+    <ClInclude Include="research\composition-check\window-stream.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\duilib-title\CMakeLists.txt" />
+    <ClCompile Include="research\duilib-title\FlowSkin.cpp" />
+    <ClCompile Include="research\duilib-title\Shared.cpp" />
+    <ClInclude Include="research\duilib-title\SharedDialogs.inc" />
+    <ClInclude Include="research\duilib-title\SharedNavigation.inc" />
+    <ClInclude Include="research\duilib-title\SharedRows.inc" />
+    <None Include="research\duilib-title\check-flow-skin.py" />
+    <None Include="research\duilib-title\check-installed.py" />
+    <None Include="research\duilib-title\check-shared.ps1" />
+    <ClCompile Include="research\duilib-title\main.cpp" />
+    <None Include="research\duilib-title\prepare-dialog.py" />
+    <None Include="research\duilib-title\prepare-fragments.py" />
+    <None Include="research\duilib-title\prepare-split.py" />
+    <None Include="research\duilib-title\prepare-tabs.py" />
+    <None Include="research\duilib-title\prepare.py" />
+    <None Include="research\duilib-title\read-embedded-dialogs.py" />
+    <None Include="research\duilib-title\read-template-links.py" />
+    <ClInclude Include="research\duilib-title\resource-dialog.h" />
+    <None Include="research\duilib-title\scan-archives.py" />
+    <None Include="research\duilib-title\scan.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\electron-fixture\canvas-check.mjs" />
+    <None Include="research\electron-fixture\canvas.html" />
+    <None Include="research\electron-fixture\check-workbench.ps1" />
+    <None Include="research\electron-fixture\check.mjs" />
+    <None Include="research\electron-fixture\dialog-check.mjs" />
+    <None Include="research\electron-fixture\dialog.html" />
+    <None Include="research\electron-fixture\floating-check.mjs" />
+    <None Include="research\electron-fixture\floating.html" />
+    <None Include="research\electron-fixture\header-check.mjs" />
+    <None Include="research\electron-fixture\header.html" />
+    <None Include="research\electron-fixture\index.html" />
+    <None Include="research\electron-fixture\installed-check.js" />
+    <None Include="research\electron-fixture\installed-reload.js" />
+    <None Include="research\electron-fixture\installed-workbench.mjs" />
+    <None Include="research\electron-fixture\launch-sliding.mjs" />
+    <None Include="research\electron-fixture\launch-split.mjs" />
+    <None Include="research\electron-fixture\main.cjs" />
+    <None Include="research\electron-fixture\package.json" />
+    <None Include="research\electron-fixture\preload.cjs" />
+    <None Include="research\electron-fixture\prepare-dialog.py" />
+    <None Include="research\electron-fixture\prepare-floating.py" />
+    <None Include="research\electron-fixture\prepare-split.py" />
+    <None Include="research\electron-fixture\prepare-tabs.py" />
+    <None Include="research\electron-fixture\restore-workbench.py" />
+    <None Include="research\electron-fixture\sliding-check.mjs" />
+    <None Include="research\electron-fixture\sliding-host.cjs" />
+    <None Include="research\electron-fixture\sliding.html" />
+    <None Include="research\electron-fixture\split-check.mjs" />
+    <None Include="research\electron-fixture\split-host.cjs" />
+    <None Include="research\electron-fixture\split.html" />
+    <None Include="research\electron-fixture\tab-check.mjs" />
+    <None Include="research\electron-fixture\tab-theme.css" />
+    <None Include="research\electron-fixture\tabs-host.cjs" />
+    <None Include="research\electron-fixture\tabs.html" />
+    <None Include="research\electron-fixture\verify-workbench.ps1" />
+    <None Include="research\electron-fixture\vue-dialog.mjs" />
+    <None Include="research\electron-fixture\vue-floating.mjs" />
+    <None Include="research\electron-fixture\vue-host.cjs" />
+    <None Include="research\electron-fixture\vue-mixed.mjs" />
+    <None Include="research\electron-fixture\workbench-auxiliary.js" />
+    <None Include="research\electron-fixture\workbench-check.js" />
+    <None Include="research\electron-fixture\workbench-frame-stages.js" />
+    <None Include="research\electron-fixture\workbench-frames.js" />
+    <None Include="research\electron-fixture\workbench-inspect.js" />
+    <None Include="research\electron-fixture\workbench-main.mjs" />
+    <None Include="research\electron-fixture\workbench-refresh.js" />
+    <None Include="research\electron-fixture\workbench-subscriber.mjs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\flutter-title\check-shared.ps1" />
+    <None Include="research\flutter-title\check-system.ps1" />
+    <None Include="research\flutter-title\check-windows.ps1" />
+    <None Include="research\flutter-title\check.ps1" />
+    <None Include="research\flutter-title\custom_row_test.dart" />
+    <None Include="research\flutter-title\handoff_test.dart" />
+    <None Include="research\flutter-title\inline_test.dart" />
+    <ClCompile Include="research\flutter-title\owned-main.cpp" />
+    <None Include="research\flutter-title\painted_test.dart" />
+    <None Include="research\flutter-title\pubspec.yaml" />
+    <None Include="research\flutter-title\read-view-roles.ps1" />
+    <None Include="research\flutter-title\role_focus_test.dart" />
+    <None Include="research\flutter-title\session_test.dart" />
+    <ClCompile Include="research\flutter-title\shared-main.cpp" />
+    <None Include="research\flutter-title\shared_views.dart" />
+    <ClCompile Include="research\flutter-title\system-main.cpp" />
+    <None Include="research\flutter-title\system_main.dart" />
+    <None Include="research\flutter-title\view_focus_test.dart" />
+    <None Include="research\flutter-title\view_test.dart" />
+    <None Include="research\flutter-title\windows_main.dart" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\framework-probe\CMakeLists.txt" />
+    <ClCompile Include="research\framework-probe\host.cpp" />
+    <ClCompile Include="research\framework-probe\netui-session-host.cpp" />
+    <ClInclude Include="research\framework-probe\office-flow.h" />
+    <ClInclude Include="research\framework-probe\office-page-trace.h" />
+    <ClCompile Include="research\framework-probe\office.cpp" />
+    <ClCompile Include="research\framework-probe\research-placement-contract.cpp" />
+    <ClInclude Include="research\framework-probe\research-placement.h" />
+    <ClCompile Include="research\framework-probe\style-view-contract.cpp" />
+    <ClCompile Include="research\framework-probe\task-dialog-layout.cpp" />
+    <ClInclude Include="research\framework-probe\txgui-actions.h" />
+    <ClCompile Include="research\framework-probe\txgui-canvas-contract.cpp" />
+    <ClInclude Include="research\framework-probe\txgui-caption-pixels.h" />
+    <ClInclude Include="research\framework-probe\txgui-caption.h" />
+    <ClInclude Include="research\framework-probe\txgui-dialog-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-events.h" />
+    <ClCompile Include="research\framework-probe\txgui-fixture.cpp" />
+    <ClInclude Include="research\framework-probe\txgui-frame-layout-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-frame-layout.h" />
+    <ClInclude Include="research\framework-probe\txgui-gf-api.h" />
+    <ClInclude Include="research\framework-probe\txgui-live-state.h" />
+    <ClInclude Include="research\framework-probe\txgui-order-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-order-live.h" />
+    <ClInclude Include="research\framework-probe\txgui-order.h" />
+    <ClInclude Include="research\framework-probe\txgui-paint-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-paint-live.h" />
+    <ClInclude Include="research\framework-probe\txgui-paint-observer.h" />
+    <ClInclude Include="research\framework-probe\txgui-reparent-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-row-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-split-host.h" />
+    <ClInclude Include="research\framework-probe\txgui-split-live.h" />
+    <ClInclude Include="research\framework-probe\txgui-split-pane-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-split-select.h" />
+    <ClInclude Include="research\framework-probe\txgui-stack-order-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-stack-order.h" />
+    <ClInclude Include="research\framework-probe\txgui-standard-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-title-live.h" />
+    <ClInclude Include="research\framework-probe\txgui-tool-contract.h" />
+    <ClInclude Include="research\framework-probe\txgui-tree-budget.h" />
+    <ClCompile Include="research\framework-probe\txgui-tree-contract.cpp" />
+    <ClInclude Include="research\framework-probe\txgui-window-contract.h" />
+    <ClCompile Include="research\framework-probe\txgui.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\glfw-title\window.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\iced-title\Cargo.lock" />
+    <None Include="research\iced-title\Cargo.toml" />
+    <None Include="research\iced-title\check.ps1" />
+    <None Include="research\iced-title\check.rs" />
+    <None Include="research\iced-title\commands.rs" />
+    <None Include="research\iced-title\main.rs" />
+    <None Include="research\iced-title\native.rs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\installed-platformui\CheckFloating.cs" />
+    <None Include="research\installed-platformui\FramePolicy.cs" />
+    <None Include="research\installed-platformui\ResourceEditor.cs" />
+    <ClCompile Include="research\installed-platformui\RibbonObjects.cpp" />
+    <None Include="research\installed-platformui\ThemeDriver.cs" />
+    <None Include="research\installed-platformui\ThemeDriver.csproj" />
+    <None Include="research\installed-platformui\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="research\mfc-title\Document.cpp" />
+    <ClCompile Include="research\mfc-title\Editors.cpp" />
+    <ClCompile Include="research\mfc-title\KeyMap.cpp" />
+    <ClCompile Include="research\mfc-title\Manager.cpp" />
+    <ClCompile Include="research\mfc-title\Pane.cpp" />
+    <ClCompile Include="research\mfc-title\Ribbon.cpp" />
+    <ClCompile Include="research\mfc-title\Runtime.cpp" />
+    <ClCompile Include="research\mfc-title\Split.cpp" />
+    <None Include="research\mfc-title\Split.rc" />
+    <None Include="research\mfc-title\adjacent.py" />
+    <None Include="research\mfc-title\check.ps1" />
+    <None Include="research\mfc-title\compare-dialogs.py" />
+    <None Include="research\mfc-title\direct-imports.py" />
+    <None Include="research\mfc-title\title-roles.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\miaoui\CMakeLists.txt" />
+    <ClCompile Include="research\miaoui\probe.cpp" />
+    <None Include="research\miaoui\read-template.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\netui-title\capture.ps1" />
+    <None Include="research\netui-title\check-installed.ps1" />
+    <None Include="research\netui-title\file-page.ps1" />
+    <None Include="research\netui-title\new-view.ps1" />
+    <None Include="research\netui-title\open-tabs.ps1" />
+    <None Include="research\netui-title\session.py" />
+    <None Include="research\netui-title\startup.py" />
+    <None Include="research\netui-title\verify.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\nim-title\CMakeLists.txt" />
+    <None Include="research\nim-title\check-native-skin.py" />
+    <None Include="research\nim-title\check-skin-pack.py" />
+    <ClCompile Include="research\nim-title\main.cpp" />
+    <None Include="research\nim-title\panel_roles.py" />
+    <None Include="research\nim-title\prepare_installed.py" />
+    <None Include="research\nim-title\scan.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\nim-title\lang\gdstrings.ini" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\nim-title\theme\global.xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\qt-installed-dock\CMakeLists.txt" />
+    <None Include="research\qt-installed-dock\capture-installed.py" />
+    <ClCompile Include="research\qt-installed-dock\capture.cpp" />
+    <None Include="research\qt-installed-dock\capture.json" />
+    <ClCompile Include="research\qt-installed-dock\check.cpp" />
+    <None Include="research\qt-installed-dock\check.json" />
+    <None Include="research\qt-installed-dock\test.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\qt-installed-popup\CMakeLists.txt" />
+    <ClCompile Include="research\qt-installed-popup\check.cpp" />
+    <None Include="research\qt-installed-popup\check.json" />
+    <None Include="research\qt-installed-popup\test.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\qt-quick-popup\caption-row-host.qml.in" />
+    <None Include="research\qt-quick-popup\caption-row-test.qml" />
+    <None Include="research\qt-quick-popup\check-caption-row.ps1" />
+    <None Include="research\qt-quick-popup\embedded.py" />
+    <ClCompile Include="research\qt-quick-popup\inventory.cpp" />
+    <None Include="research\qt-quick-popup\prepare-caption-row.py" />
+    <None Include="research\qt-quick-popup\prepare-direct.py" />
+    <None Include="research\qt-quick-popup\prepare-loaded.py" />
+    <None Include="research\qt-quick-popup\prepare.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\qt-title-inventory\CMakeLists.txt" />
+    <ClCompile Include="research\qt-title-inventory\canvas.cpp" />
+    <None Include="research\qt-title-inventory\check-canvas.py" />
+    <None Include="research\qt-title-inventory\check-mdi-session.py" />
+    <None Include="research\qt-title-inventory\check-panel-startup.py" />
+    <None Include="research\qt-title-inventory\check-quick-preview.py" />
+    <None Include="research\qt-title-inventory\check-saved-dock.py" />
+    <None Include="research\qt-title-inventory\check-tab-form.py" />
+    <None Include="research\qt-title-inventory\check-viewer.py" />
+    <None Include="research\qt-title-inventory\compare-viewer-streams.py" />
+    <ClCompile Include="research\qt-title-inventory\document-test.cpp" />
+    <ClInclude Include="research\qt-title-inventory\main-frame-check.h" />
+    <ClCompile Include="research\qt-title-inventory\mdi-test.cpp" />
+    <ClCompile Include="research\qt-title-inventory\plugin-test.cpp" />
+    <ClCompile Include="research\qt-title-inventory\quick-preview.cpp" />
+    <ClCompile Include="research\qt-title-inventory\quickframe.cpp" />
+    <None Include="research\qt-title-inventory\quickframe.qml" />
+    <None Include="research\qt-title-inventory\read-title-signals.py" />
+    <ClInclude Include="research\qt-title-inventory\sample-only.h" />
+    <None Include="research\qt-title-inventory\sample-only.json" />
+    <ClCompile Include="research\qt-title-inventory\saved-dock.cpp" />
+    <ClCompile Include="research\qt-title-inventory\signal-test.cpp" />
+    <ClCompile Include="research\qt-title-inventory\stock-dock-test.cpp" />
+    <ClCompile Include="research\qt-title-inventory\stock-initial-test.cpp" />
+    <ClCompile Include="research\qt-title-inventory\survey.cpp" />
+    <None Include="research\qt-title-inventory\survey.json" />
+    <None Include="research\qt-title-inventory\survey.py" />
+    <ClCompile Include="research\qt-title-inventory\tool-role.cpp" />
+    <ClInclude Include="research\qt-title-inventory\viewer-stream.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\swing-title\EditPadCheck.java" />
+    <None Include="research\swing-title\JConsoleDialogCheck.java" />
+    <None Include="research\swing-title\LegacySwingCheck.java" />
+    <None Include="research\swing-title\MetalRootCheck.java" />
+    <None Include="research\swing-title\SwingCheck.java" />
+    <None Include="research\swing-title\WindowPressCheck.java" />
+    <None Include="research\swing-title\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\tauri-title\.gitignore" />
+    <None Include="research\tauri-title\Cargo.lock" />
+    <None Include="research\tauri-title\Cargo.toml" />
+    <None Include="research\tauri-title\build.rs" />
+    <None Include="research\tauri-title\check-system.ps1" />
+    <None Include="research\tauri-title\check.js" />
+    <None Include="research\tauri-title\committed.js" />
+    <None Include="research\tauri-title\independent.js" />
+    <None Include="research\tauri-title\check.ps1" />
+    <None Include="research\tauri-title\decorations.js" />
+    <None Include="research\tauri-title\drag-row.js" />
+    <None Include="research\tauri-title\index.html" />
+    <None Include="research\tauri-title\read-layout.mjs" />
+    <None Include="research\tauri-title\system-frame.js" />
+    <None Include="research\tauri-title\tauri.conf.json" />
+    <None Include="research\tauri-title\visibility.js" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\tauri-title\src\main.rs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\ultra-title\Fixture.cs" />
+    <None Include="research\ultra-title\InstalledDialogs.cs" />
+    <None Include="research\ultra-title\InstalledRibbon.cs" />
+    <None Include="research\ultra-title\Ribbon.cs" />
+    <None Include="research\ultra-title\check-installed.ps1" />
+    <None Include="research\ultra-title\check-ribbon.ps1" />
+    <None Include="research\ultra-title\check.ps1" />
+    <None Include="research\ultra-title\read-roles.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\vcl-title\DragTitleFixture.pas" />
+    <None Include="research\vcl-title\check-tools.py" />
+    <None Include="research\vcl-title\test.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\views-probe\CMakeLists.txt" />
+    <None Include="research\views-probe\check-detached.py" />
+    <None Include="research\views-probe\check-system-dialog.py" />
+    <ClCompile Include="research\views-probe\hook-registration.cpp" />
+    <ClCompile Include="research\views-probe\probe.cpp" />
+    <None Include="research\views-probe\test-source-layout.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\visual-studio-title\CMakeLists.txt" />
+    <None Include="research\visual-studio-title\CaptionButtons.cs" />
+    <None Include="research\visual-studio-title\FloatingCheck.cs" />
+    <None Include="research\visual-studio-title\FloatingTitle.cs" />
+    <None Include="research\visual-studio-title\LayoutFixture.csproj" />
+    <None Include="research\visual-studio-title\LeadingTitleColumn.cs" />
+    <None Include="research\visual-studio-title\Program.cs" />
+    <None Include="research\visual-studio-title\ResearchAdapter.csproj" />
+    <None Include="research\visual-studio-title\ResearchEntry.cs" />
+    <None Include="research\visual-studio-title\VendorInputFixture.cs" />
+    <None Include="research\visual-studio-title\check-floating.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\webview2-title\CMakeLists.txt" />
+    <ClCompile Include="research\webview2-title\NativeFrame.cpp" />
+    <None Include="research\webview2-title\TitleCheck.cs" />
+    <None Include="research\webview2-title\check-native.ps1" />
+    <None Include="research\webview2-title\check.js" />
+    <None Include="research\webview2-title\check.ps1" />
+    <None Include="research\webview2-title\index.html" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\win32-mdi\BandRoles.cs" />
+    <None Include="research\win32-mdi\CMakeLists.txt" />
+    <None Include="research\win32-mdi\check-chart.py" />
+    <None Include="research\win32-mdi\check-installed.ps1" />
+    <None Include="research\win32-mdi\check-pythonwin.ps1" />
+    <None Include="research\win32-mdi\check-rebar.ps1" />
+    <None Include="research\win32-mdi\compare_menus.py" />
+    <ClCompile Include="research\win32-mdi\first-rebar.cpp" />
+    <ClCompile Include="research\win32-mdi\installed.cpp" />
+    <None Include="research\win32-mdi\observe-document.py" />
+    <None Include="research\win32-mdi\observer.ini" />
+    <None Include="research\win32-mdi\position_menu.py" />
+    <None Include="research\win32-mdi\pythonwin-editor.py" />
+    <None Include="research\win32-mdi\rebar_document.py" />
+    <None Include="research\win32-mdi\refresh_menu.py" />
+    <ClCompile Include="research\win32-mdi\runtime.cpp" />
+    <None Include="research\win32-mdi\startup_menu.py" />
+    <None Include="research\win32-mdi\switch_menu.py" />
+    <ClCompile Include="research\win32-mdi\target.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="research\win32-menu\BlankChart.cpp" />
+    <ClCompile Include="research\win32-menu\CommonDialogs.cpp" />
+    <None Include="research\win32-menu\ConsoleSession.py" />
+    <None Include="research\win32-menu\IdleMenus.py" />
+    <None Include="research\win32-menu\IdleQuery.py" />
+    <None Include="research\win32-menu\IdleStartup.py" />
+    <ClInclude Include="research\win32-menu\IndirectDialog.inc" />
+    <ClCompile Include="research\win32-menu\MenuFrame.cpp" />
+    <ClInclude Include="research\win32-menu\OdbcDetails.inc" />
+    <ClCompile Include="research\win32-menu\OfflineSelection.cpp" />
+    <None Include="research\win32-menu\OriginalMenu.cs" />
+    <ClCompile Include="research\win32-menu\PageWizard.cpp" />
+    <None Include="research\win32-menu\PtySession.py" />
+    <None Include="research\win32-menu\QtSettings.cs" />
+    <None Include="research\win32-menu\ToggleSheet.cs" />
+    <ClInclude Include="research\win32-menu\WiaDialogs.inc" />
+    <None Include="research\win32-menu\WiaSelection.cs" />
+    <None Include="research\win32-menu\adjacent-forms.json" />
+    <None Include="research\win32-menu\check-aero-wizard.py" />
+    <None Include="research\win32-menu\check-atl-session.py" />
+    <None Include="research\win32-menu\check-caption-only.py" />
+    <None Include="research\win32-menu\check-certificate-pages.py" />
+    <None Include="research\win32-menu\check-choice.py" />
+    <None Include="research\win32-menu\check-clr-dialog.py" />
+    <None Include="research\win32-menu\check-command-bars.py" />
+    <None Include="research\win32-menu\check-command-canvas.py" />
+    <None Include="research\win32-menu\check-data-forms.py" />
+    <None Include="research\win32-menu\check-data-link.py" />
+    <None Include="research\win32-menu\check-date-page.py" />
+    <None Include="research\win32-menu\check-details.ps1" />
+    <None Include="research\win32-menu\check-html-help.py" />
+    <None Include="research\win32-menu\check-iconic-frames.py" />
+    <None Include="research\win32-menu\check-installed-report.ps1" />
+    <None Include="research\win32-menu\check-keypad.py" />
+    <None Include="research\win32-menu\check-list-dialogs.py" />
+    <None Include="research\win32-menu\check-nested-sheet.py" />
+    <None Include="research\win32-menu\check-nsis.ps1" />
+    <None Include="research\win32-menu\check-options-pair.py" />
+    <None Include="research\win32-menu\check-palette.py" />
+    <None Include="research\win32-menu\check-plain-dialogs.py" />
+    <None Include="research\win32-menu\check-qt-dialog.py" />
+    <None Include="research\win32-menu\check-qt-settings.ps1" />
+    <None Include="research\win32-menu\check-query-frame.py" />
+    <None Include="research\win32-menu\check-selection-startup.py" />
+    <None Include="research\win32-menu\check-shell-attributes.py" />
+    <None Include="research\win32-menu\check-shell-conflict.py" />
+    <None Include="research\win32-menu\check-shell-run.py" />
+    <None Include="research\win32-menu\check-system-frames.py" />
+    <None Include="research\win32-menu\check-system-roles.ps1" />
+    <None Include="research\win32-menu\check-tab-expansion.py" />
+    <None Include="research\win32-menu\check-wizard-veto.py" />
+    <None Include="research\win32-menu\check-xui-view.py" />
+    <None Include="research\win32-menu\command-list-frames.json" />
+    <None Include="research\win32-menu\compare-nsis.py" />
+    <None Include="research\win32-menu\component-dialogs.json" />
+    <None Include="research\win32-menu\component-fixed-dialogs.json" />
+    <None Include="research\win32-menu\editor-forms.json" />
+    <None Include="research\win32-menu\empty-templates.py" />
+    <None Include="research\win32-menu\imaging-templates.py" />
+    <None Include="research\win32-menu\inno-fixed.iss" />
+    <None Include="research\win32-menu\inno-roles.py" />
+    <None Include="research\win32-menu\installed-system-roles.py" />
+    <None Include="research\win32-menu\list-action-dialogs.json" />
+    <None Include="research\win32-menu\menu-document.json" />
+    <None Include="research\win32-menu\native-font-dialogs.json" />
+    <None Include="research\win32-menu\nsis-templates.py" />
+    <None Include="research\win32-menu\page-runtime.nsi" />
+    <None Include="research\win32-menu\plain-dialogs.json" />
+    <None Include="research\win32-menu\private-leaf-dialogs.json" />
+    <None Include="research\win32-menu\query-palette-forms.json" />
+    <None Include="research\win32-menu\screen-dialog-sets.py" />
+    <None Include="research\win32-menu\selector-forms.json" />
+    <None Include="research\win32-menu\tab-templates.py" />
+    <None Include="research\win32-menu\tree-comparison-forms.json" />
+    <None Include="research\win32-menu\verify-qt-settings.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\windows-ribbon\check-maximized.ps1" />
+    <None Include="research\windows-ribbon\lamps.xml" />
+    <None Include="research\windows-ribbon\layout.xml" />
+    <ClCompile Include="research\windows-ribbon\maximized.cpp" />
+    <ClCompile Include="research\windows-ribbon\probe.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\winforms-title\AnchoredList.cs" />
+    <None Include="research\winforms-title\AnchoredStartup.cs" />
+    <None Include="research\winforms-title\CaptionlessForms.cs" />
+    <None Include="research\winforms-title\CheckConfig.cs" />
+    <None Include="research\winforms-title\CheckCulture.cs" />
+    <None Include="research\winforms-title\CheckDocument.cs" />
+    <None Include="research\winforms-title\CheckNotification.cs" />
+    <None Include="research\winforms-title\CheckRecreation.cs" />
+    <None Include="research\winforms-title\DesignerDialog.cs" />
+    <None Include="research\winforms-title\DockedFixture.cs" />
+    <None Include="research\winforms-title\DockedFixture.csproj" />
+    <None Include="research\winforms-title\DockedStartup.cs" />
+    <None Include="research\winforms-title\DockedPixels.cs" />
+    <None Include="research\winforms-title\DocumentFixture.cs" />
+    <None Include="research\winforms-title\DocumentFixture.csproj" />
+    <None Include="research\winforms-title\FixedBody.cs" />
+    <None Include="research\winforms-title\GroupFields.cs" />
+    <None Include="research\winforms-title\GroupedOptions.cs" />
+    <None Include="research\winforms-title\IllustrationDialog.cs" />
+    <None Include="research\winforms-title\InstalledNotification.cs" />
+    <None Include="research\winforms-title\NativeDocument.cs" />
+    <None Include="research\winforms-title\OriginalWizard.cs" />
+    <None Include="research\winforms-title\OriginalWizard.csproj" />
+    <None Include="research\winforms-title\OwnedTemplates.cs" />
+    <None Include="research\winforms-title\PreviewChecks.cs" />
+    <None Include="research\winforms-title\ReadFormResources.cs" />
+    <None Include="research\winforms-title\ReadOwnedForms.cs" />
+    <None Include="research\winforms-title\ReadRibbonLayout.cs" />
+    <None Include="research\winforms-title\ReadTitleLayout.cs" />
+    <None Include="research\winforms-title\RibbonSize.cs" />
+    <None Include="research\winforms-title\SdkAbout.cs" />
+    <None Include="research\winforms-title\ServerWindow.cs" />
+    <None Include="research\winforms-title\ShellServices.cs" />
+    <None Include="research\winforms-title\StockInputBox.cs" />
+    <None Include="research\winforms-title\TableWizard.cs" />
+    <None Include="research\winforms-title\TableWizard.csproj" />
+    <None Include="research\winforms-title\TaskDialogs.cs" />
+    <None Include="research\winforms-title\TraceTemplate.cs" />
+    <None Include="research\winforms-title\TrayDiagnostics.cs" />
+    <None Include="research\winforms-title\check-docked.ps1" />
+    <None Include="research\winforms-title\check-document.ps1" />
+    <None Include="research\winforms-title\check-fixed-body.ps1" />
+    <None Include="research\winforms-title\check-folder.ps1" />
+    <None Include="research\winforms-title\check-installed-notification.ps1" />
+    <None Include="research\winforms-title\check-native-document.ps1" />
+    <None Include="research\winforms-title\check-notification.ps1" />
+    <None Include="research\winforms-title\check-original-wizard.ps1" />
+    <None Include="research\winforms-title\check-owned-templates.ps1" />
+    <None Include="research\winforms-title\check-preview.ps1" />
+    <None Include="research\winforms-title\check-recreation.ps1" />
+    <None Include="research\winforms-title\check-service-options.ps1" />
+    <None Include="research\winforms-title\check-task-dialogs.ps1" />
+    <None Include="research\winforms-title\check-trace-tree.ps1" />
+    <None Include="research\winforms-title\check-tray.ps1" />
+    <None Include="research\winforms-title\read-toast-roles.ps1" />
+    <None Include="research\winforms-title\read-tray-roles.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\winui3-probe\CMakeLists.txt" />
+    <None Include="research\winui3-probe\CheckNavigation.cs" />
+    <None Include="research\winui3-probe\NativeAccess.cs" />
+    <None Include="research\winui3-probe\capture-backdrop.ps1" />
+    <None Include="research\winui3-probe\capture-guard.ps1" />
+    <None Include="research\winui3-probe\check-inset-actions.ps1" />
+    <None Include="research\winui3-probe\check-installed-navigation.ps1" />
+    <None Include="research\winui3-probe\check-navigation-controller.ps1" />
+    <None Include="research\winui3-probe\check-rows.ps1" />
+    <None Include="research\winui3-probe\check-standard.ps1" />
+    <None Include="research\winui3-probe\check-system-frame.ps1" />
+    <None Include="research\winui3-probe\check-tabs-controller.ps1" />
+    <None Include="research\winui3-probe\check-tabs.ps1" />
+    <None Include="research\winui3-probe\check-title.ps1" />
+    <ClInclude Include="research\winui3-probe\custom-check.inc" />
+    <None Include="research\winui3-probe\host-readiness.ps1" />
+    <ClInclude Include="research\winui3-probe\inset-check.inc" />
+    <ClCompile Include="research\winui3-probe\loader.cpp" />
+    <ClInclude Include="research\winui3-probe\mixed-actions-check.inc" />
+    <ClCompile Include="research\winui3-probe\native-roots.cpp" />
+    <ClInclude Include="research\winui3-probe\navigation-check.inc" />
+    <ClInclude Include="research\winui3-probe\presenter-check.inc" />
+    <ClInclude Include="research\winui3-probe\standard-check.inc" />
+    <ClInclude Include="research\winui3-probe\system-frame.inc" />
+    <ClInclude Include="research\winui3-probe\tab-check.inc" />
+    <ClInclude Include="research\winui3-probe\tab-source-match.h" />
+    <ClCompile Include="research\winui3-probe\target.cpp" />
+    <ClCompile Include="research\winui3-probe\title-read.cpp" />
+    <ClInclude Include="research\winui3-probe\title-roots.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wms-local\CMakeLists.txt" />
+    <ClInclude Include="research\wms-local\complete-check.h" />
+    <None Include="research\wms-local\complete-resources.py" />
+    <ClInclude Include="research\wms-local\mapped-check.h" />
+    <None Include="research\wms-local\mapped-resources.py" />
+    <ClInclude Include="research\wms-local\owned-check.h" />
+    <None Include="research\wms-local\playlist-part.py" />
+    <ClCompile Include="research\wms-local\probe.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-click\ClickCheck.csproj" />
+    <None Include="research\wpf-click\check-core32.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-compiled-title\CompiledTitle.csproj" />
+    <None Include="research\wpf-compiled-title\ReadWindowRoles.cs" />
+    <None Include="research\wpf-compiled-title\WindowTest.cs" />
+    <None Include="research\wpf-compiled-title\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-dialogbar\BorderDialog.cs" />
+    <None Include="research\wpf-dialogbar\CompleteDialog.cs" />
+    <None Include="research\wpf-dialogbar\DialogHost.cs" />
+    <None Include="research\wpf-dialogbar\DockedHost.cs" />
+    <None Include="research\wpf-dialogbar\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-embedded\EmbeddedHost.cs" />
+    <None Include="research\wpf-embedded\EmbeddedHost.csproj" />
+    <None Include="research\wpf-embedded\MultiViewCheck.cs" />
+    <ClInclude Include="research\wpf-embedded\installed-view.inc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-group-title\CheckInstalled.cs" />
+    <None Include="research\wpf-group-title\GroupHost.csproj" />
+    <None Include="research\wpf-group-title\check.ps1" />
+    <ClCompile Include="research\wpf-group-title\sample.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-image\Host.cs" />
+    <None Include="research\wpf-image\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-ribbon\CachedTitle.cs" />
+    <None Include="research\wpf-ribbon\FirstTitle.cs" />
+    <None Include="research\wpf-ribbon\Inspect.cs" />
+    <None Include="research\wpf-ribbon\check-cached.ps1" />
+    <None Include="research\wpf-ribbon\check-first.ps1" />
+    <ClInclude Include="research\wpf-ribbon\installed-check.inc" />
+    <None Include="research\wpf-ribbon\stock-modal.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-search\SearchCheck.cs" />
+    <None Include="research\wpf-search\SearchHost.cs" />
+    <None Include="research\wpf-search\SearchHost.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-structure\Program.cs" />
+    <None Include="research\wpf-structure\ReadBundleRoles.cs" />
+    <None Include="research\wpf-structure\ReadLayout.csproj" />
+    <None Include="research\wpf-structure\read-bundles.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-system-menu\MenuHost.csproj" />
+    <None Include="research\wpf-system-menu\check-bundle.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-themed\ThemedHost.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-typed-pair\OriginalPair.cs" />
+    <None Include="research\wpf-typed-pair\TypedPair.cs" />
+    <None Include="research\wpf-typed-pair\check-original.ps1" />
+    <None Include="research\wpf-typed-pair\check-pair.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-ui-title\MessageTitle.cs" />
+    <None Include="research\wpf-ui-title\Program.cs" />
+    <None Include="research\wpf-ui-title\ResourceTitle.cs" />
+    <None Include="research\wpf-ui-title\WpfUiSample.csproj" />
+    <None Include="research\wpf-ui-title\check-message.ps1" />
+    <None Include="research\wpf-ui-title\check-resource.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wpf-view-title\OriginalView.cs" />
+    <None Include="research\wpf-view-title\check.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\wx-title\notebook.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="research\xaml-probe\CMakeLists.txt" />
+    <ClCompile Include="research\xaml-probe\NativeFrame.cpp" />
+    <None Include="research\xaml-probe\SettingsHost.cs" />
+    <None Include="research\xaml-probe\check-auto.py" />
+    <None Include="research\xaml-probe\check-filter.py" />
+    <None Include="research\xaml-probe\check-installed.py" />
+    <None Include="research\xaml-probe\check-presenter.py" />
+    <None Include="research\xaml-probe\check-settings.ps1" />
+    <None Include="research\xaml-probe\check-system.py" />
+    <None Include="research\xaml-probe\external-presenter.ps1" />
+    <None Include="research\xaml-probe\external-strip.ps1" />
+    <None Include="research\xaml-probe\filter-actions.ps1" />
+    <None Include="research\xaml-probe\observe-installed.py" />
+    <ClCompile Include="research\xaml-probe\observe.cpp" />
+    <None Include="research\xaml-probe\observer.ini" />
+    <None Include="research\xaml-probe\prepare-local-strip.ps1" />
+    <None Include="research\xaml-probe\prepare-presenter.py" />
+    <None Include="research\xaml-probe\presenter_modes.py" />
+    <None Include="research\xaml-probe\presenter_move.py" />
+    <ClCompile Include="research\xaml-probe\probe.cpp" />
+    <None Include="research\xaml-probe\read-native-frame.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="adapter-api.h" />
+    <ClInclude Include="adapter-owner-watch.h" />
+    <ClCompile Include="adapter-registry.cpp" />
+    <ClInclude Include="adapter-registry.h" />
+    <ClInclude Include="adapter-window-role.h" />
+    <ClCompile Include="architecture.cpp" />
+    <ClInclude Include="architecture.h" />
+    <ClCompile Include="audit.cpp" />
+    <ClCompile Include="framework.cpp" />
+    <ClInclude Include="framework.h" />
+    <ClCompile Include="hook.cpp" />
+    <ClCompile Include="host-client.cpp" />
+    <ClInclude Include="host-client.h" />
+    <ClCompile Include="host.cpp" />
+    <ClCompile Include="injector.cpp" />
+    <ClCompile Include="inline.cpp" />
+    <ClInclude Include="inline.h" />
+    <ClInclude Include="module-capabilities.h" />
+    <ClInclude Include="module-snapshot.h" />
+    <ClInclude Include="pe-identity.h" />
+    <ClInclude Include="pe-imports.h" />
+    <ClInclude Include="protocol.h" />
+    <ClInclude Include="remote-call-lifetime.h" />
+    <ClCompile Include="session.cpp" />
+    <ClInclude Include="session.h" />
+    <ClCompile Include="visual.cpp" />
+    <ClInclude Include="visual.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="sdk\CMakeLists.txt" />
+    <ClCompile Include="sdk\reject-probe-adapter.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="startup-application-presentation.h" />
+    <ClInclude Include="startup-caption-signature.h" />
+    <ClInclude Include="startup-hook.h" />
+    <ClInclude Include="startup-native-caption-proof.h" />
+    <ClCompile Include="startup-no-delivery-host.cpp" />
+    <ClInclude Include="startup-origin-application.h" />
+    <ClInclude Include="startup-origin-framework.h" />
+    <ClInclude Include="startup-origin-presentation.h" />
+    <ClInclude Include="startup-owned-windows.h" />
+    <ClInclude Include="startup-region-attribution.h" />
+    <ClInclude Include="startup-window-role.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="startup-bridge\CMakeLists.txt" />
+    <ClInclude Include="startup-bridge\api-route.h" />
+    <ClInclude Include="startup-bridge\api.h" />
+    <ClCompile Include="startup-bridge\bridge.cpp" />
+    <ClCompile Include="startup-bridge\cache-tests.cpp" />
+    <ClInclude Include="startup-bridge\cache.h" />
+    <ClInclude Include="startup-bridge\debug-entry-gate.h" />
+    <ClCompile Include="startup-bridge\local-bootstrap.cpp" />
+    <ClInclude Include="startup-bridge\local-bootstrap.h" />
+    <ClInclude Include="startup-bridge\local-thread.h" />
+    <ClCompile Include="startup-bridge\message-route-tests.cpp" />
+    <ClCompile Include="startup-bridge\payload-test.cpp" />
+    <ClCompile Include="startup-bridge\route-probe.cpp" />
+    <ClCompile Include="startup-bridge\tests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="composition-type-fixture.cpp" />
+    <ClCompile Include="external-local-startup-tests.cpp" />
+    <ClCompile Include="installed-window-proof-tests.cpp" />
+    <ClCompile Include="local-bootstrap-lifecycle-tests.cpp" />
+    <ClCompile Include="local-thread-startup-tests.cpp" />
+    <ClCompile Include="module-snapshot-tests.cpp" />
+    <ClCompile Include="native-style-error-tests.cpp" />
+    <ClCompile Include="pe-imports-tests.cpp" />
+    <ClCompile Include="qt-inline-target.cpp" />
+    <None Include="qt-inline-target.qml" />
+    <ClCompile Include="qt-quick-title-tests.cpp" />
+    <ClCompile Include="qt-target.cpp" />
+    <ClCompile Include="remote-call-lifetime-tests.cpp" />
+    <ClCompile Include="startup-api-entry-tests.cpp" />
+    <ClCompile Include="startup-bridge-style-tests.cpp" />
+    <ClCompile Include="startup-caption-signature-tests.cpp" />
+    <ClCompile Include="startup-coverage-contract-tests.cpp" />
+    <ClCompile Include="startup-origin-session-tests.cpp" />
+    <ClInclude Include="startup-presentation-tests.h" />
+    <ClCompile Include="startup-region-attribution-tests.cpp" />
+    <ClCompile Include="startup-route-probe-tests.cpp" />
+    <ClCompile Include="startup-session-isolation-tests.cpp" />
+    <ClCompile Include="startup-station-probe-tests.cpp" />
+    <ClCompile Include="target.cpp" />
+    <None Include="test-live-input.ps1" />
+    <ClCompile Include="tests.cpp" />
+    <ClCompile Include="caption-host-tests.cpp" />
+    <ClCompile Include="qt-composite-title-tests.cpp" />
+    <ClCompile Include="window-eligibility-tests.cpp" />
+    <ClCompile Include="window-type-presentation-tests.cpp" />
+    <ClCompile Include="winui3-caption-child-tests.cpp" />
+    <None Include="wpf-click-title-tests.cs" />
+    <None Include="wpf-group-title-tests.cs" />
+    <None Include="wpf-image-title-tests.cs" />
+    <None Include="wpf-inline-target.cs" />
+    <None Include="wpf-ribbon-tests.cs" />
+    <None Include="wpf-title-grid-tests.cs" />
+    <None Include="wpf-view-title-tests.cs" />
+    <ClCompile Include="xaml-inline-target.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="tests\adapters\adapter-tests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="tests\controller\controller-contract.cpp" />
+    <ClCompile Include="tests\controller\controller-framework-tests.cpp" />
+    <ClCompile Include="tests\controller\controller-lifecycle-tests.cpp" />
+    <ClCompile Include="tests\outer-title-tests.cpp" />
+    <ClCompile Include="tests\controller\controller-qt-tests.cpp" />
+    <ClCompile Include="tests\controller\controller-universal-tests.cpp" />
+    <ClInclude Include="tests\controller\qt-first-show.h" />
+    <ClCompile Include="tests\controller\qt5-patch-checks.cpp" />
+    <None Include="tests\controller\verify-first-show.cmd" />
+    <ClCompile Include="tests\controller\winui3-caption-main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wpf-target-core\WpfInlineCoreTarget.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ui\Main.qml" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ui\components\NavIcon.qml" />
+    <None Include="ui\components\Palette.js" />
+    <None Include="ui\components\WCButton.qml" />
+    <None Include="ui\components\WCCombo.qml" />
+    <None Include="ui\components\WCSwitch.qml" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="ui\native\qt-bridge.cpp" />
+    <ClInclude Include="ui\native\qt-bridge.h" />
+    <ClCompile Include="ui\native\qt-main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ui\rules\AppearanceEditor.qml" />
+    <None Include="ui\rules\RuleList.qml" />
+    <None Include="ui\rules\RuleWindowPicker.qml" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ShellDirectory Condition="'$(ShellDirectory)' == ''">$(MSBuildProgramFiles32)\Windows Kits\10\Windows Performance Toolkit</ShellDirectory>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.Performance.Shell" HintPath="$(ShellDirectory)\Microsoft.Performance.Shell.dll" Private="false" />
+    <Compile Include="EmbeddedHost.cs" />
+  </ItemGroup>
+</Project>

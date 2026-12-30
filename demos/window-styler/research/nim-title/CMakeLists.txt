@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(NimTitleCheck LANGUAGES CXX)
+if(NOT MSVC OR NOT EXISTS "${NIM_SOURCE}/duilib/UIlib.h")
+  message(FATAL_ERROR "Use MSVC and -DNIM_SOURCE=<NIM Duilib source with Release static libs>")
+endif()
+set(libs "${NIM_SOURCE}/libs")
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+  string(APPEND libs "/x64")
+endif()
+add_executable(NimTitleCheck main.cpp)
+set_property(TARGET NimTitleCheck PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+target_compile_features(NimTitleCheck PRIVATE cxx_std_17)
+target_compile_options(NimTitleCheck PRIVATE /source-charset:.936 /bigobj)
+target_compile_definitions(NimTitleCheck PRIVATE UNICODE _UNICODE WIN32 _SILENCE_ALL_CXX17_DEPRECATION_WARNINGS)
+target_include_directories(NimTitleCheck PRIVATE "${NIM_SOURCE}" "${NIM_SOURCE}/duilib" ../../duilib-title)
+target_link_libraries(NimTitleCheck PRIVATE "${libs}/duilib.lib" "${libs}/base.lib"
+  gdiplus gdi32 comctl32 user32 winmm ole32 oleaut32 shlwapi shell32 imm32
+  msimg32 dbghelp ws2_32 version wininet rpcrt4 usp10)

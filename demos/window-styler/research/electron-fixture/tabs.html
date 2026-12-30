@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src file: 'unsafe-inline'">
+<link id="framework" rel="stylesheet">
+<style>
+  body {margin:0}
+  html[data-theme="mirrored"] .tab-page-header {flex-direction:row-reverse}
+  .tab-page-header [data-command-state="blocked"] {pointer-events:none}
+  .tab-page-left-icon[data-pin] {order:-7}
+  .tab-page-header[data-decoration]::before {content:"";flex:none;width:13px;order:-11}
+  .tab-page-header[dir=rtl][data-decoration]::after {content:"";flex:none;width:17px;order:14}
+  @keyframes reveal-title { from { opacity:0 } 50% { opacity:0 } to { opacity:1 } }
+  #slot[data-enter] { animation:reveal-title 150ms linear }
+  * {box-sizing:border-box}
+  button {app-region:no-drag}
+</style>
+<div id="slot"></div>
+<main><input value="document"></main>
+<template id="title">
+  <header class="tab-page-header">
+    <button type="button" class="tab-page-left-icon">M</button>
+    <div class="tab-bar"><div class="tab-item-box"><button type="button">Close tab</button></div></div>
+    <div class="tab-win-icon"></div>
+  </header>
+</template>
+<script type="module" src="./tab-check.mjs"></script>

@@ -3,7 +3,7 @@ project(AvaloniaOriginalTree LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 find_program(DOTNET_EXECUTABLE dotnet REQUIRED)
 set(revision "${CMAKE_SIZEOF_VOID_P}")
-foreach(file native.cpp backend.cs bridge.cs Backend.csproj Bridge.csproj CMakeLists.txt ../../protocol.h ../../adapter-api.h)
+foreach(file native.cpp backend.cs bridge.cs Backend.csproj Bridge.csproj CMakeLists.txt ../../protocol.h ../../adapter-api.h ../../adapter-owner-watch.h ../../native-caption-access.h ../../native-caption-frame.h)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${file}" part)
     string(APPEND revision "${part}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
@@ -24,7 +24,7 @@ add_library(MacdowsAvaloniaInline SHARED native.cpp)
 target_include_directories(MacdowsAvaloniaInline PRIVATE ../..)
 target_compile_definitions(MacdowsAvaloniaInline PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
     STYLER_AVALONIA_BRIDGE=L"${bridge}" STYLER_AVALONIA_TREE=L"${backend}.dll")
-target_link_libraries(MacdowsAvaloniaInline PRIVATE comctl32)
+target_link_libraries(MacdowsAvaloniaInline PRIVATE comctl32 windowsapp ole32 oleaut32 oleacc)
 set_target_properties(MacdowsAvaloniaInline PROPERTIES
     OUTPUT_NAME "MacdowsAvaloniaInline-${revision}-$<LOWER_CASE:$<CONFIG>>"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")

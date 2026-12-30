@@ -1,8 +1,4 @@
 #include "framework.h"
-#include "module-capabilities.h"
-#include <tlhelp32.h>
-#include <set>
-#include <cwctype>
 namespace styler {
 FrameworkInfo DetectFramework(HWND window) {
     wchar_t name[256]{};
@@ -38,87 +34,24 @@ FrameworkInfo DetectFramework(HWND window) {
         return {L"txgui", L"TXGuiFoundation", L"自绘控件树 / 非系统标题布局"};
     if (cls.starts_with(L"Avalonia-"))
         return {L"avalonia", L"Avalonia", L"CoreCLR / 原标题树与 FluentAvalonia 公共窗口操作"};
-    if (cls.starts_with(L"Chrome_")) {
-        DWORD pid{};
-        GetWindowThreadProcessId(window, &pid);
-        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-        bool electron = false, chromium = false;
-        HANDLE process = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (snapshot != INVALID_HANDLE_VALUE) {
-            MODULEENTRY32W e{sizeof(e)};
-            if (Module32FirstW(snapshot, &e))
-                do {
-                    if (process && RemoteExport(process, e, "napi_get_cb_info") &&
-                        RemoteExport(process, e, "?TryGetCurrent@Isolate@v8@@SAPEAV12@XZ"))
-                        electron = true;
-                    chromium |= _wcsicmp(e.szModule, L"msedge.dll") == 0 || _wcsicmp(e.szModule, L"chrome.dll") == 0;
-                } while (Module32NextW(snapshot, &e));
-            CloseHandle(snapshot);
-        }
-        if (process)
-            CloseHandle(process);
-        if (electron)
-            return {L"chromium", L"Electron", L"Node-API / V8 导出能力 + renderer 原控件树"};
-        if (chromium)
-            return {L"chromium-views", L"Chromium Views", L"原生浏览器控件树"};
-        return {L"chromium-unknown", L"Chromium / 运行时未确认", L"未确认 Electron 或原生 Views 宿主"};
-    }
-    if (children.netui) {
-        DWORD pid{};
-        GetWindowThreadProcessId(window, &pid);
-        auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-        bool systemRibbon = false;
-        if (snapshot != INVALID_HANDLE_VALUE) {
-            MODULEENTRY32W e{sizeof(e)};
-            if (Module32FirstW(snapshot, &e))
-                do {
-                    systemRibbon |= _wcsicmp(e.szModule, L"UIRibbon.dll") == 0;
-                } while (Module32NextW(snapshot, &e));
-            CloseHandle(snapshot);
-        }
-        return systemRibbon
-                   ? FrameworkInfo{L"netui", L"NetUI / Windows Ribbon", L"UIRibbon.dll / 原标题行与控件树"}
-                   : FrameworkInfo{L"office-netui", L"Office NetUI", L"Office NetUI 控件树 / 与系统 UIRibbon ABI 分离"};
-    }
+    if (cls == L"Tauri Window")
+        return {L"tauri", L"Tauri", L"Tauri Window 窗口类"};
+    if (cls.starts_with(L"Chrome_"))
+        return {L"chromium", L"Chromium / Electron", L"通用 HWND / 无运行时版本限制"};
+    if (children.netui)
+        return {L"netui", L"NetUI / Ribbon", L"通用 HWND / 无模块 ABI 限制"};
     if (cls == L"CabinetWClass")
         return {L"win32", L"Win32 Shell", L"Shell 标准非客户区 / DirectUI 客户区"};
     if (children.island)
         return {L"winui", L"WinUI / XAML Islands", L"DesktopWindowXamlSource / 原控件树"};
     if (cls == L"ConsoleWindowClass")
         return {L"console", L"Console host", L"conhost GUI thread / 原生非客户区"};
-    if (cls.starts_with(L"HwndWrapper") || cls.starts_with(L"Qt")) {
-        DWORD pid{};
-        GetWindowThreadProcessId(window, &pid);
-        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-        std::set<std::wstring> modules;
-        if (snapshot != INVALID_HANDLE_VALUE) {
-            MODULEENTRY32W e{sizeof(e)};
-            if (Module32FirstW(snapshot, &e))
-                do {
-                    std::wstring module = e.szModule;
-                    for (auto &ch : module)
-                        ch = static_cast<wchar_t>(towlower(ch));
-                    modules.insert(module);
-                } while (Module32NextW(snapshot, &e));
-            CloseHandle(snapshot);
-        }
-        if (cls.starts_with(L"HwndWrapper")) {
-            if (modules.contains(L"coreclr.dll"))
-                return {L"wpf", L"WPF", L"CoreCLR (.NET)"};
-            if (modules.contains(L"clr.dll"))
-                return {L"wpf", L"WPF", L"CLR v4 (.NET Framework)"};
-            return {L"unknown", L"HwndWrapper / 运行时未确认", L"缺少已加载的 WPF 运行时"};
-        }
-        if (modules.contains(L"qt6core.dll"))
-            return {L"qt", L"Qt 6", L"Qt6Core.dll"};
-        if (modules.contains(L"qt6cored.dll"))
-            return {L"qt", L"Qt 6 (Debug)", L"Qt6Cored.dll"};
-        if (modules.contains(L"qt5core.dll"))
-            return {L"qt", L"Qt 5", L"Qt5Core.dll"};
-        if (modules.contains(L"qt5cored.dll"))
-            return {L"qt", L"Qt 5 (Debug)", L"Qt5Cored.dll"};
-        return {L"unknown", L"Qt 窗口类 / 运行时未确认", L"缺少已加载的 Qt 运行时"};
-    }
+    if (cls.starts_with(L"WindowsForms10.Window."))
+        return {L"winforms", L"Windows Forms", L"Form / ToolStrip"};
+    if (cls.starts_with(L"HwndWrapper"))
+        return {L"wpf", L"WPF", L"HwndWrapper / 通用非客户区"};
+    if (cls.starts_with(L"Qt"))
+        return {L"qt", L"Qt", L"Qt HWND / 无 Qt 版本限制"};
     if (cls.starts_with(L"Windows.UI.") || cls == L"ApplicationFrameWindow")
         return {L"winui", L"UWP / Windows XAML", L"Windows.UI.Xaml"};
     return {L"win32", L"Win32", L"原生窗口 / 非客户区"};

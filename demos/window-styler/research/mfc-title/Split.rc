@@ -1,0 +1,20 @@
+#include <windows.h>
+101 MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Apply", 711
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "&Refresh", 712
+    END
+END
+
+102 DIALOGEX 0, 0, 170, 96
+STYLE WS_CHILD | WS_VISIBLE | DS_SETFONT
+FONT 9, "Segoe UI"
+BEGIN
+    EDITTEXT 713, 10, 12, 130, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "Apply", 711, 10, 38, 50, 15
+END

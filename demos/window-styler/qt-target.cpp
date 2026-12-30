@@ -33,8 +33,63 @@ class SampleWidget : public QWidget {
 };
 } // namespace
 
+int PresentationFixture(QApplication &application) {
+    const auto args = application.arguments();
+    const int kind = args.indexOf("--presentation-fixture"), gate = args.indexOf("--fixture-gate");
+    if (kind < 0 || kind + 1 >= args.size() || gate < 0 || gate + 1 >= args.size())
+        return 2;
+    const auto mode = args[kind + 1];
+    const auto prefix = QString("Local\\Macdows.WindowStyler.Fixture.") + args[gate + 1];
+    auto ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, (prefix + ".Ready").toStdWString().c_str());
+    auto start = OpenEventW(SYNCHRONIZE, FALSE, (prefix + ".Start").toStdWString().c_str());
+    const bool released = ready && start && SetEvent(ready) && WaitForSingleObject(start, 15000) == WAIT_OBJECT_0;
+    if (ready)
+        CloseHandle(ready);
+    if (start)
+        CloseHandle(start);
+    if (!released)
+        return 3;
+    auto prepare = [](HWND window) {
+        SetPropW(window, styler::SampleProperty, reinterpret_cast<HANDLE>(1));
+        SetWindowPos(window, HWND_TOPMOST, 260, 220, 600, 360, SWP_NOACTIVATE);
+    };
+    if (mode == "qt-quick") {
+        QQuickView window;
+        window.setTitle("GPU client first-frame fixture");
+        window.setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+        window.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent component(window.engine());
+        component.setData("import QtQuick; Rectangle { width: 600; height: 360; color: '#3f73d0' }", QUrl());
+        auto *content = component.create();
+        if (!content)
+            return 4;
+        window.setContent(QUrl(), &component, content);
+        window.resize(600, 360);
+        prepare(reinterpret_cast<HWND>(window.winId()));
+        window.show();
+        return application.exec();
+    }
+    if (mode != "qt-native" && mode != "qt-frameless")
+        return 2;
+    SampleWidget window;
+    window.setWindowTitle("Widgets client first-frame fixture");
+    if (mode == "qt-frameless")
+        window.setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinMaxButtonsHint |
+                              Qt::WindowCloseButtonHint);
+    auto palette = window.palette();
+    palette.setColor(QPalette::Window, QColor(63, 115, 208));
+    window.setPalette(palette);
+    window.setAutoFillBackground(true);
+    window.resize(600, 360);
+    prepare(reinterpret_cast<HWND>(window.winId()));
+    window.show();
+    return application.exec();
+}
+
 int main(int argc, char **argv) {
     QApplication application(argc, argv);
+    if (application.arguments().contains("--presentation-fixture"))
+        return PresentationFixture(application);
     std::array<SampleWidget, 2> widgets;
     for (int i = 0; i < 2; ++i) {
         auto &window = widgets[i];

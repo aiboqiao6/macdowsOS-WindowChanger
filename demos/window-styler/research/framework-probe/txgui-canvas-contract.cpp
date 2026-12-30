@@ -1,4 +1,5 @@
 #include "../../pe-identity.h"
+#include "../../txgui-window.h"
 #include <objbase.h>
 #include <algorithm>
 #include <array>
@@ -126,7 +127,15 @@ void CanvasContract(Api &api) {
           "new canvas starts with full clipping bounds");
     Check(api.fill(canvas.value, Background, &Bounds) != FALSE, "fill background through the original renderer");
     Check(Uniform(Pixels(api, canvas.value), Rgb(Background)), "read back every opaque background pixel");
-    std::array<RECT, 3> circles{RECT{12, 12, 24, 24}, RECT{34, 12, 46, 24}, RECT{56, 12, 68, 24}};
+    using namespace styler::txgui;
+    static_assert(LightSlot == 20 && LightInset(LightSlot) == 4 && LightDisabledRgb == 0x969696);
+    std::array<RECT, 3> circles{};
+    for (int i = 0; i < 3; ++i) {
+        const int x = 8 + i * LightSlot;
+        circles[i] = {x, 8, x + LightSlot, 8 + LightSlot};
+        InflateRect(&circles[i], -LightInset(LightSlot), -LightInset(LightSlot));
+        Check(Colors[i] == (0xff000000u | LightRgb[i]), "shared GF palette");
+    }
     for (size_t i = 0; i < circles.size(); ++i)
         Check(Draw(api, canvas.value, circles[i], Colors[i]), "fill a light through original FillRoundRectEx");
     auto pixels = Pixels(api, canvas.value);
@@ -225,6 +234,45 @@ void CanvasContract(Api &api) {
     Check(api.fill(canvas.value, Background, &Bounds) && Uniform(Pixels(api, canvas.value), Rgb(Background)),
           "opaque background repaint removes alpha and transparent test state");
 }
+void FeedbackContract(Api &api) {
+    using namespace styler;
+    OwnedCanvas canvas(api, api.create(96, 48, nullptr));
+    if (!Check(canvas.value != nullptr, "create GF feedback canvas")) return;
+    for (const LONG side : {20, 25, 30, 40}) {
+        const LONG d = side - 2 * txgui::LightInset(side);
+        const LONG left = 8 + (side - d) / 2;
+        bool exact = true, shape = true, outside = true;
+        for (unsigned role = 0; role < 3; ++role) {
+            for (unsigned state = 0; state < 6; ++state) {
+                const light::Face face{role, state != 5, state != 3 && state != 4, state != 0 && state != 3, state == 2};
+                exact &= !!api.fill(canvas.value, Background, &Bounds);
+                txgui::PaintLight(RECT{8, 8, 8 + side + 2, 8 + side}, face,
+                    [&](DWORD color, const RECT& rect, const SIZE& round) {
+                        exact &= !!api.circle(canvas.value, &rect, &round, color);
+                    });
+                const auto pixels = Pixels(api, canvas.value);
+                if (pixels.size() != 96 * 48) { Check(false, "read GF feedback"); return; }
+                const auto sample = [&](LONG x, LONG y) { return pixels[(left+y)*96 + left+1+x]; };
+                const auto middle = d / 2;
+                const auto step = (std::max)(2L, d / 6);
+                const auto fill = Rgb(face.fill());
+                const bool marked = face.enabled && face.hot;
+                exact &= sample(middle, 1) == fill;
+                shape &= (sample(middle, middle) != fill) == marked;
+                shape &= (sample(middle + step, middle + step) != fill) == (marked && role == 0);
+                shape &= (sample(middle + step, middle) != fill) == (marked && role != 0);
+                shape &= (sample(middle, middle + step) != fill) == (marked && role == 2);
+                outside &= sample(-1,middle) == Rgb(Background) && sample(d,middle) == Rgb(Background) &&
+                           sample(middle,-1) == Rgb(Background) && sample(middle,d) == Rgb(Background) &&
+                           sample(0,0) == Rgb(Background);
+            }
+        }
+        std::cout << "feedback slot=" << side << " diameter=" << d << " samples=24" << std::endl;
+        Check(exact, "native GF fills preserve active, held, inactive and unavailable colors");
+        Check(shape, "native GF glyph pixels distinguish cross, minus and plus, including inactive hover");
+        Check(outside, "non-square GF slot has a centered circular light and untouched exterior");
+    }
+}
 void GfWrapperContract(Api &api) {
     OwnedCanvas canvas(api, api.gfCreate(96, 48, nullptr));
     if (!Check(canvas.value != nullptr, "create a canvas through the original GF DPI wrapper"))
@@ -313,6 +361,7 @@ int wmain(int argc, wchar_t **argv) {
     initialize();
     auto windows = WindowCount();
     CanvasContract(api);
+    FeedbackContract(api);
     GfWrapperContract(api);
     LifetimeContract(api);
     Check(WindowCount() == windows, "entire original-renderer contract leaves the owned HWND count unchanged");

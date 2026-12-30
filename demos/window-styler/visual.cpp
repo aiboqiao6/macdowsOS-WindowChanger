@@ -31,7 +31,7 @@ Result VisualSession::Apply(HWND window) {
     VisualState state;
     state.thread = styler::WindowThreadProcessId(window, &state.pid);
     BOOL dark{};
-    DwmGetWindowAttribute(window, 20, &dark, sizeof(dark));
+    DwmGetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     std::array<DWORD, 4> desired{2, dark ? RGB(78, 78, 82) : RGB(212, 210, 207),
                                  dark ? RGB(40, 40, 42) : RGB(244, 243, 241),
                                  dark ? RGB(232, 232, 234) : RGB(58, 57, 55)};
@@ -94,7 +94,13 @@ Result VisualSession::Restore(HWND window) {
     for (auto &value : item->second.values) {
         if (!value.changed)
             continue;
-        if (SUCCEEDED(DwmSetWindowAttribute(window, value.attribute, &value.original, sizeof(DWORD))))
+        DWORD current{};
+        if (FAILED(DwmGetWindowAttribute(window, value.attribute, &current, sizeof(current)))) {
+            ok = false;
+            continue;
+        }
+        if (current != value.applied ||
+            SUCCEEDED(DwmSetWindowAttribute(window, value.attribute, &value.original, sizeof(DWORD))))
             value.changed = false;
         else
             ok = false;

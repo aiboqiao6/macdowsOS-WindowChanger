@@ -1,0 +1,234 @@
+diff --git a/packages/app/src/components/titlebar.tsx b/packages/app/src/components/titlebar.tsx
+index e772aa4..f0d95c3 100644
+--- a/packages/app/src/components/titlebar.tsx
++++ b/packages/app/src/components/titlebar.tsx
+@@ -78,6 +78,8 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
+   const mac = createMemo(() => platform.platform === "desktop" && platform.os === "macos")
+   const windows = createMemo(() => platform.platform === "desktop" && platform.os === "windows")
+   const electronWindows = createMemo(() => windows() && !tauriApi())
++  const customCaption = () => electronWindows() && !!platform.renderCaption
++  const nativeOverlay = () => electronWindows() && !customCaption()
+   const linux = createMemo(() => platform.platform === "desktop" && platform.os === "linux")
+   const web = createMemo(() => platform.platform === "web")
+   const zoom = () => platform.webviewZoom?.() ?? 1
+@@ -220,6 +222,7 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
+ 
+   return (
+     <header
++      data-wc-title={customCaption() && !bottom() ? "" : undefined}
+       data-slot={useV2Titlebar() ? "titlebar-v2" : undefined}
+       classList={{
+         "shrink-0 relative flex flex-row": true,
+@@ -231,16 +234,17 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
+         "min-height": minHeight(),
+         // Keep native macOS traffic lights clear even when the desktop window is narrow.
+         "padding-left": mac() ? `${84 / zoom()}px` : 0,
+-        width: electronWindows() ? `env(titlebar-area-width, calc(100vw - ${windowsControlsWidth()}))` : undefined,
+-        "max-width": electronWindows()
++        width: nativeOverlay() ? `env(titlebar-area-width, calc(100vw - ${windowsControlsWidth()}))` : undefined,
++        "max-width": nativeOverlay()
+           ? `env(titlebar-area-width, calc(100vw - ${windowsControlsWidth()}))`
+           : undefined,
+-        "align-self": electronWindows() ? "flex-start" : undefined,
++        "align-self": nativeOverlay() ? "flex-start" : undefined,
+       }}
+       data-tauri-drag-region
+       onMouseDown={drag}
+       onDblClick={maximize}
+     >
++      <Show when={customCaption() && !bottom()}>{platform.renderCaption?.()}</Show>
+       <Switch>
+         <Match when={useV2Titlebar()}>
+           {(_) => {
+@@ -422,8 +426,8 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
+                 classList={{
+                   "pt-2": !bottom(),
+                   "pb-2": bottom(),
+-                  "md:pl-2": mac(),
+-                  "md:pl-4": !mac(),
++                  "md:pl-2": mac() || (customCaption() && !bottom()),
++                  "md:pl-4": !mac() && (!customCaption() || bottom()),
+                 }}
+               >
+                 <ChannelIndicator />
+@@ -647,7 +651,7 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
+               onMouseDown={drag}
+             >
+               <div id="opencode-titlebar-right" class="flex items-center gap-1 shrink-0 justify-end" />
+-              <Show when={windows()}>
++              <Show when={windows() && !customCaption()}>
+                 {!tauriApi() && <div class="shrink-0" style={{ width: windowsControlsWidth() }} />}
+                 <div data-tauri-decorum-tb class="flex flex-row" />
+               </Show>
+diff --git a/packages/app/src/context/platform.tsx b/packages/app/src/context/platform.tsx
+index e59bec9..29eda35 100644
+--- a/packages/app/src/context/platform.tsx
++++ b/packages/app/src/context/platform.tsx
+@@ -92,6 +92,7 @@ type PlatformBase = {
+   parseMarkdown?(markdown: string): Promise<string>
+ 
+   /** Webview zoom level (desktop only) */
++  renderCaption?: () => HTMLElement
+   webviewZoom?: Accessor<number>
+ 
+   /** Get whether native pinch/Ctrl-scroll zoom gestures are enabled (desktop only) */
+diff --git a/packages/desktop/src/main/index.ts b/packages/desktop/src/main/index.ts
+index 0ff9a76..8af82d1 100644
+--- a/packages/desktop/src/main/index.ts
++++ b/packages/desktop/src/main/index.ts
+@@ -43,12 +43,12 @@ import { migrate } from "./migrate"
+ import { cleanupStoreFiles } from "./store-cleanup"
+ 
+ const APP_NAMES: Record<string, string> = {
+-  dev: "OpenCode Dev",
++  dev: "OpenCode WindowChanger",
+   beta: "OpenCode Beta",
+   prod: "OpenCode",
+ }
+ const APP_IDS: Record<string, string> = {
+-  dev: "ai.opencode.desktop.dev",
++  dev: "ai.opencode.desktop.windowchanger",
+   beta: "ai.opencode.desktop.beta",
+   prod: "ai.opencode.desktop",
+ }
+@@ -242,7 +242,7 @@ const main = Effect.gen(function* () {
+ 
+   yield* Effect.promise(() => app.whenReady())
+ 
+-  if (!TEST_ONBOARDING) migrate()
++  if (!TEST_ONBOARDING && CHANNEL !== "dev") migrate()
+   yield* Effect.promise(() => cleanupStoreFiles(app.getPath("userData"))).pipe(
+     Effect.tap((result) =>
+       Effect.sync(() => {
+@@ -256,7 +256,7 @@ const main = Effect.gen(function* () {
+       }),
+     ),
+   )
+-  app.setAsDefaultProtocolClient("opencode")
++  if (CHANNEL !== "dev") app.setAsDefaultProtocolClient("opencode")
+   registerRendererProtocol()
+   setDockIcon()
+   const updater = setupAutoUpdater(stopSidecars)
+diff --git a/packages/desktop/src/main/ipc.ts b/packages/desktop/src/main/ipc.ts
+index 22560ff..3f807ed 100644
+--- a/packages/desktop/src/main/ipc.ts
++++ b/packages/desktop/src/main/ipc.ts
+@@ -1,3 +1,4 @@
++import { flowCaptionCommand } from "./electron-flow-main"
+ import { execFile } from "node:child_process"
+ import { stat } from "node:fs/promises"
+ import { basename } from "node:path"
+@@ -230,6 +231,11 @@ export function registerIpcHandlers(deps: Deps) {
+   ipcMain.handle("set-pinch-zoom-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => {
+     setPinchZoomEnabled(enabled)
+   })
++  ipcMain.handle("flow-caption", (event: IpcMainInvokeEvent, action: unknown) => {
++    const win = BrowserWindow.fromWebContents(event.sender)
++    if (!win || !getWindowID(win)) return false
++    return flowCaptionCommand(event, win, "oc://renderer/index.html", action)
++  })
+   ipcMain.handle("set-titlebar", (event: IpcMainInvokeEvent, theme: TitlebarTheme) => {
+     const win = BrowserWindow.fromWebContents(event.sender)
+     if (!win) return
+diff --git a/packages/desktop/src/main/windows.ts b/packages/desktop/src/main/windows.ts
+index aae0401..e74b418 100644
+--- a/packages/desktop/src/main/windows.ts
++++ b/packages/desktop/src/main/windows.ts
+@@ -1,3 +1,4 @@
++import { flowCaptionEnabled } from "./electron-flow-main"
+ import windowState from "electron-window-state"
+ import { resolveThemeVariant } from "@opencode-ai/ui/theme/resolve"
+ import type { DesktopTheme } from "@opencode-ai/ui/theme/types"
+@@ -104,6 +105,7 @@ export function setTitlebar(win: BrowserWindow, theme: Partial<TitlebarTheme> =
+ 
+ export function updateTitlebar(win: BrowserWindow) {
+   if (process.platform !== "win32") return
++  if (flowCaptionEnabled()) return
+   win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor()))
+ }
+ 
+@@ -173,7 +175,7 @@ export function createMainWindow(id: string = randomUUID()) {
+       ? {
+           frame: false,
+           titleBarStyle: "hidden" as const,
+-          titleBarOverlay: overlay({ mode }),
++          titleBarOverlay: flowCaptionEnabled() ? false : overlay({ mode }),
+         }
+       : {}),
+     webPreferences: {
+diff --git a/packages/desktop/src/preload/index.ts b/packages/desktop/src/preload/index.ts
+index 2cb8a9e..a85f1e2 100644
+--- a/packages/desktop/src/preload/index.ts
++++ b/packages/desktop/src/preload/index.ts
+@@ -1,4 +1,4 @@
+-import { contextBridge, ipcRenderer, webUtils } from "electron"
++import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron"
+ import type { ElectronAPI, WslServersEvent } from "./types"
+ import type { UpdaterState } from "@opencode-ai/app/updater"
+ 
+@@ -112,6 +112,10 @@ const api: ElectronAPI = {
+     ipcRenderer.on("zoom-factor-changed", handler)
+     return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
+   },
++  initialZoom: webFrame.getZoomFactor(),
++  flowCaption: process.platform === "win32" && location.href === "oc://renderer/index.html"
++    ? (action) => ipcRenderer.invoke("flow-caption", action)
++    : undefined,
+   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
+   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
+   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
+diff --git a/packages/desktop/src/preload/types.ts b/packages/desktop/src/preload/types.ts
+index 5401c20..bf965b9 100644
+--- a/packages/desktop/src/preload/types.ts
++++ b/packages/desktop/src/preload/types.ts
+@@ -95,6 +95,8 @@ export type ElectronAPI = {
+   setPinchZoomEnabled: (enabled: boolean) => Promise<void>
+   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
+   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
++  initialZoom?: number
++  flowCaption?: (action: "close" | "minimize" | "zoom") => Promise<boolean>
+   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
+   setBackgroundColor: (color: string) => Promise<void>
+diff --git a/packages/desktop/src/renderer/index.tsx b/packages/desktop/src/renderer/index.tsx
+index 5369ab2..2d607ad 100644
+--- a/packages/desktop/src/renderer/index.tsx
++++ b/packages/desktop/src/renderer/index.tsx
+@@ -23,12 +23,14 @@ import { render } from "solid-js/web"
+ import pkg from "../../package.json"
+ import { initI18n, t } from "./i18n"
+ import { initializationData, initializationReady } from "./initialization"
++import { flowCaption } from "./electron-flow-caption"
+ import { resetZoom, setPinchZoomEnabled, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
+ import { availableStartupServer, readyWslConnections } from "./wsl/connections"
+ import "./styles.css"
+ import { Splash } from "@opencode-ai/ui/logo"
+ import { useTheme } from "@opencode-ai/ui/theme/context"
+ 
++const renderCaption = window.api.flowCaption ? flowCaption(window.api.flowCaption, webviewZoom) : undefined
+ const root = document.getElementById("root")
+ if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
+   throw new Error(t("error.dev.rootNotFound"))
+@@ -286,6 +288,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
+ 
+     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
+ 
++    renderCaption,
+     webviewZoom,
+ 
+     getPinchZoomEnabled: () => window.api.getPinchZoomEnabled(),
+diff --git a/packages/desktop/src/renderer/webview-zoom.ts b/packages/desktop/src/renderer/webview-zoom.ts
+index 7993bf5..d9601f4 100644
+--- a/packages/desktop/src/renderer/webview-zoom.ts
++++ b/packages/desktop/src/renderer/webview-zoom.ts
+@@ -11,8 +11,8 @@ const OS_NAME = (() => {
+   return "unknown"
+ })()
+ 
+-const [webviewZoom, setWebviewZoom] = createSignal(1)
+-let requestedZoom = 1
++const [webviewZoom, setWebviewZoom] = createSignal(window.api.initialZoom || 1)
++let requestedZoom = webviewZoom()
+ let pinchZoomEnabled = false
+ let wheelPinch = undefined as
+   | {

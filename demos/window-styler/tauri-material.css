@@ -1,0 +1,55 @@
+/* WindowChanger: Tauri drag spacer + Material UI caption buttons.
+   Match stock Material icon identities only, never window geometry.
+   Keep the real React buttons, including their disabled and hidden states. */
+/* A lone X on a generic toolbar can dismiss arbitrary content. Require
+   a header or a window/dialog title slot for that reduced command set. */:is(div,header):not([role]:not([role="banner"],[role="group"])):has(> [data-tauri-drag-region="true"]:first-child:empty + div:last-child):not(:has(> div:nth-child(2):is([role]:not([role="group"]),[aria-haspopup],[contenteditable]))):not(:has(> div:nth-child(2) > :is([aria-haspopup],[aria-expanded],[aria-pressed],[aria-controls],[role]:not([role="button"]),[type="submit"],[type="reset"]))):not(:has(> div:nth-child(2) > button > :not(svg.MuiSvgIcon-root:only-of-type,.MuiTouchRipple-root))):has( > div:nth-child(2) > button.MuiIconButton-root:last-child > svg.MuiSvgIcon-root > :is(path[d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"]):only-child):is(:is(header,[role="banner"],:is(dialog,[role="dialog"],[role="alertdialog"]) > :first-child):has(> div:nth-child(2) > button:only-child),
+:has( > div:nth-child(2) > button.MuiIconButton-root:first-child:nth-last-child(3) > svg.MuiSvgIcon-root > :is(path[d="M6 19h12v2H6z"]):only-child):has( > div:nth-child(2) > button.MuiIconButton-root:nth-child(2) > svg.MuiSvgIcon-root > :is(path[d="M18 4H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2m0 14H6V6h12z"],path[d="M3 5H1v16c0 1.1.9 2 2 2h16v-2H3zm18-4H7c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2m0 16H7V3h14z"]):only-child))
+{
+  padding-left: 0 !important;
+  direction: ltr !important;
+  flex-direction: row !important;
+  & > div:last-child {
+    order: -1 !important;
+    margin-right: auto !important;
+    padding: 0 4px 0 8px !important;
+    gap: 0 !important;
+    align-self: center !important;
+    flex: none !important;
+    flex-direction: row !important;
+    -webkit-app-region: no-drag;
+    & > button {
+      flex: none !important;
+      width: 20px !important;
+      height: 20px !important;
+      min-width: 0 !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+      margin: 0 !important;
+      background: transparent !important;
+      transition: none !important;
+      --wc-lamp: #ffbd2e;
+      &:nth-child(2) { --wc-lamp: #28c840; }
+      &:last-child { order: -1 !important; --wc-lamp: #ff5f57; }
+      &:is(:disabled,[aria-disabled="true"],.Mui-disabled) { --wc-lamp: #969696; }
+      & > :is(svg.MuiSvgIcon-root,.MuiTouchRipple-root) { display: none !important; }
+      &::before {
+        content: "";
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background-color: var(--wc-inactive, var(--wc-lamp));
+        pointer-events: none;
+      }
+      &:is(:disabled,[aria-disabled="true"],.Mui-disabled)::before { background-color:#969696; }
+      &:not(:disabled,[aria-disabled="true"],.Mui-disabled):is(:hover,:active)::before {
+        background-image:linear-gradient(#4c3f31,#4c3f31),linear-gradient(#4c3f31,#4c3f31);
+      background-position:center; background-size:7px 1.4px,var(--wc-cross,1.4px 7px); background-repeat:no-repeat;
+      }
+      &:first-child:not(:last-child) { --wc-cross:0 0; }
+      &:last-child::before { transform:rotate(45deg); }
+      &:active:enabled::before { filter: brightness(.8); }
+      &:focus-visible::before { outline: 2px solid Highlight !important; outline-offset: 2px; }
+    }
+  }
+}

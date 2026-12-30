@@ -20,15 +20,22 @@ jobs:
       - name: Build core for both architectures and configurations
         shell: pwsh
         run: |
+          . ./demos/window-styler/development-tools.ps1
+          $cmakeTool = Get-DevelopmentTool cmake
           foreach ($arch in @('x64','Win32')) {
+            $build = "demos/window-styler/out/vs-$arch"
+            & $cmakeTool -S demos/window-styler -B $build -G 'Visual Studio 17 2022' -A $arch -DSTYLER_QT_FRONTEND=OFF -DSTYLER_QT_ADAPTER=OFF -DSTYLER_WINUI3_EXPERIMENT=OFF -DSTYLER_AVALONIA_INLINE=OFF -DSTYLER_WPF_ADAPTER=OFF -DSTYLER_WINFORMS_ADAPTER=OFF
+            if ($LASTEXITCODE -ne 0) { throw "Configure failed for $arch" }
             foreach ($config in @('Release','Debug')) {
-              ./build.ps1 -Architecture $arch -Configuration $config -WithoutWinUI3Native
+              & $cmakeTool --build $build --config $config --parallel 4
               if ($LASTEXITCODE -ne 0) { throw "Build failed: $arch $config" }
             }
           }
       - name: Run deterministic contracts
         shell: pwsh
         run: |
+          python ./demos/window-styler/research/test-package-levels.py
+          if ($LASTEXITCODE -ne 0) { throw 'Window manager manifest contracts failed' }
           python ./demos/window-styler/research/test-office-readonly-profiles.py
           if ($LASTEXITCODE -ne 0) { throw 'Office read-only profile contracts failed' }
           . ./demos/window-styler/development-tools.ps1
@@ -36,7 +43,7 @@ jobs:
           $ctestTool=Join-Path (Split-Path $cmakeTool) ctest.exe
           foreach ($arch in @('x64','Win32')) {
             foreach ($config in @('Release','Debug')) {
-              & $ctestTool --test-dir "demos/window-styler/out/vs-$arch" -C $config --output-on-failure -R '^(native_pe_import_boundaries|controller_preferences_and_retry|original_framework_registry|strict_direct_policy|target_local_thread_bootstrap)$'
+              & $ctestTool --test-dir "demos/window-styler/out/vs-$arch" -C $config --output-on-failure -R '^(native_pe_import_boundaries|controller_preferences_and_retry|external_adapter_contract|universal_injection_policy|target_local_thread_bootstrap)$'
               if ($LASTEXITCODE -ne 0) { throw "Contracts failed: $arch $config" }
             }
           }

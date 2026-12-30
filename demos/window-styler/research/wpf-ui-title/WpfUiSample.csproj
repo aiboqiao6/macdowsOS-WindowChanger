@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><AssemblyName>WpfUiSample</AssemblyName></PropertyGroup>
+  <Target Name="RequireToolkit" BeforeTargets="ResolveReferences" Condition="!Exists('$(UiKit)')">
+    <Error Text="Pass -p:UiKit=... with a local Wpf.Ui 2.1 assembly."/>
+  </Target>
+  <ItemGroup><Reference Include="Wpf.Ui"><HintPath>$(UiKit)</HintPath></Reference></ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><NuGetAudit>false</NuGetAudit><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><PackageReference Include="ICSharpCode.BamlDecompiler" Version="9.1.0.7988" /></ItemGroup>
+  <ItemGroup><Compile Include="../winforms-title/ReadTitleLayout.cs" Link="ReadTitleLayout.cs" /></ItemGroup>
+</Project>

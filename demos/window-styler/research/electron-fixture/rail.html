@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<style>
+body { margin:0 }
+section, aside, article, header, nav { display:flex }
+section { direction:ltr }
+aside, article { flex-direction:column }
+aside { width:60px }
+article { flex:1; min-width:0 }
+header { height:28px; app-region:drag }
+nav { margin-left:auto; app-region:no-drag }
+nav > div { width:32px }
+</style>
+<main><section>
+  <aside><header></header><button>Menu</button></aside>
+  <article><header><nav>
+    <div id="tool"><i></i></div>
+    <div role="button" aria-label="最小化" id="min"><i></i></div>
+    <div role="button" aria-label="最大化" id="max"><i></i></div>
+    <div role="button" aria-label="关闭" id="close"><i></i></div>
+  </nav></header><input value="preserve"></article>
+</section></main>
+<script type="module" src="./commit-renderer.mjs"></script>
