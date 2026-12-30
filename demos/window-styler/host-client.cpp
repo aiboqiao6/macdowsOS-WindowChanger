@@ -4,6 +4,7 @@
 #include "startup-hook.h"
 #include "startup-bridge/api.h"
 #include <appmodel.h>
+#include <objbase.h>
 
 namespace styler {
 GuardedSession::GuardedSession(HWND controller, bool visualOnly, const std::wstring &helper)
@@ -12,40 +13,45 @@ GuardedSession::GuardedSession(HWND controller, bool visualOnly, const std::wstr
     auto line = L"\"" + exe + L"\" --owner " + std::to_wstring(reinterpret_cast<UINT_PTR>(controller));
     if (visualOnly)
         line += L" --visual-only";
+    GUID id{};
+    wchar_t token[40]{};
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, token, 40)) return;
+    const auto name = std::wstring(L"Local\\WindowChanger.HostReady.") + token;
+    line += L" --ready " + name;
+    const auto ready = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    if (!ready) return;
     STARTUPINFOW startup{sizeof(startup)};
     PROCESS_INFORMATION info{};
     if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
-                        &info))
+                        &info)) {
+        CloseHandle(ready);
         return;
+    }
     CloseHandle(info.hThread);
     process_ = info.hProcess;
     processId_ = info.dwProcessId;
-    ULONGLONG deadline = GetTickCount64() + 3000;
-    do {
-        struct Find {
-            DWORD pid;
-            HWND parent;
-            HWND found;
-        } find{processId_, controller_, nullptr};
-        EnumWindows(
-            [](HWND w, LPARAM data) -> BOOL {
-                auto &f = *reinterpret_cast<Find *>(data);
-                DWORD pid{};
-                GetWindowThreadProcessId(w, &pid);
-                if (pid == f.pid && GetPropW(w, HostParentProperty) == f.parent) {
-                    f.found = w;
-                    return FALSE;
-                }
-                return TRUE;
-            },
-            reinterpret_cast<LPARAM>(&find));
-        if (find.found) {
-            host_ = find.found;
-            return;
-        }
-        if (WaitForSingleObject(process_, 15) != WAIT_TIMEOUT)
-            return;
-    } while (GetTickCount64() < deadline);
+    HANDLE waits[]{ready, process_};
+    const auto wake = WaitForMultipleObjects(2, waits, FALSE, 3000);
+    CloseHandle(ready);
+    if (wake != WAIT_OBJECT_0) return;
+    struct Find {
+        DWORD pid;
+        HWND parent;
+        HWND found;
+    } find{processId_, controller_, nullptr};
+    EnumWindows(
+        [](HWND w, LPARAM data) -> BOOL {
+            auto &f = *reinterpret_cast<Find *>(data);
+            DWORD pid{};
+            GetWindowThreadProcessId(w, &pid);
+            if (pid == f.pid && GetPropW(w, HostParentProperty) == f.parent) {
+                f.found = w;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    host_ = find.found;
 }
 LRESULT GuardedSession::Request(HostCommand command, HWND target, UINT_PTR appearance) const {
     if (!host_ || !process_ || WaitForSingleObject(process_, 0) != WAIT_TIMEOUT)

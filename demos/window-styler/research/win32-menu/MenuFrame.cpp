@@ -5686,6 +5686,18 @@ int wmain(int argc, wchar_t **argv) {
             Check(closes==1 && commands==2,"native keyboard selection");
             closes=0;
         }
+        RECT same{};
+        Check(GetWindowRect(h, &same), "current frame before selection");
+        WINDOWPOS repeated{h, nullptr, same.left, same.top, same.right-same.left, same.bottom-same.top,
+                           SWP_NOACTIVATE | SWP_NOZORDER};
+        SendMessageW(h, WM_ENTERMENULOOP, 0, 0);
+        SendMessageW(h, WM_MENUSELECT, 0xefa0, LPARAM(menu));
+        SendMessageW(h, WM_WINDOWPOSCHANGED, 0, LPARAM(&repeated));
+        SendMessageW(h, WM_MENUSELECT, MAKEWPARAM(0, 0xffff), 0);
+        SendMessageW(h, WM_EXITMENULOOP, 0, 0);
+        SendMessageW(h, WM_COMMAND, 0xefa0, 0);
+        Check(closes==1 && IsWindow(h) && commands==2,"repeated geometry preserves one vetoable close");
+        closes=0;
         SelectLamp(h,0xefa0);
         Check(closes==1 && IsWindow(h),"close veto");
         const auto before = commands;

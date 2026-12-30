@@ -93,6 +93,9 @@ inline HRESULT WINAPI SetAttribute(HWND window, DWORD attribute, LPCVOID value, 
     return result;
 }
 inline BOOL WINAPI Dispatch(HWND window, UINT msg, WPARAM w, LPARAM l, LRESULT *result) noexcept {
+#ifndef WINDOWCHANGER_DWM_IMPLEMENTATION
+    if (msg == WM_CREATE) WindowChangerAwaitLayout(window);
+#endif
     OnMessage(window, msg, w, l);
     return DwmCaption::Dispatch(window, msg, w, l, result);
 }

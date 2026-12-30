@@ -28,6 +28,10 @@ LRESULT CALLBACK Sample(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         SetPropW(w, L"VetoCount", HANDLE(UINT_PTR(GetPropW(w, L"VetoCount")) + 1));
         return 0;
     }
+    const bool clientDrawn = GetPropW(w, L"ClientDrawn") != nullptr;
+    if (msg == WM_NCCALCSIZE && clientDrawn) return 0;
+    if (msg == WM_SYSCOMMAND && (clientDrawn || !(GetWindowLongW(w, GWL_STYLE) & WS_CAPTION)))
+        return 0; // A custom frame that consumes system commands.
     if (msg == Change) {
         switch (wp) {
         case 1: SetWindowTextW(w, L"Document && Changed"); break;
@@ -39,6 +43,16 @@ LRESULT CALLBACK Sample(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case 8: SetWindowTextW(w, L""); break;
         case 9: SetWindowTextW(w, std::wstring(1700, L'A').c_str()); break;
         case 10: SetWindowLongW(w, GWL_EXSTYLE, GetWindowLongW(w, GWL_EXSTYLE) | WS_EX_TOOLWINDOW); break;
+        case 12:
+        case 13:
+            if (wp == 12) SetPropW(w, L"ClientDrawn", w);
+            else RemovePropW(w, L"ClientDrawn");
+            SetWindowPos(w, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
+            break;
+        case 11:
+            SetWindowLongW(w, GWL_STYLE, WS_VISIBLE | WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            SetWindowPos(w, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
+            break;
         case 7: SetWindowLongW(w, GWL_STYLE, GetWindowLongW(w, GWL_STYLE) & ~WS_MINIMIZEBOX); break;
         }
         return 0;
@@ -165,6 +179,22 @@ int wmain(int argc, wchar_t **) {
     CHECK(GetWindowRect(h, &now) && now.left != rect.left && now.top != rect.top);
     CHECK(WindowFromPoint({360, 340}) == w);
     puts("PASS title refresh, move, resize, body hit and unchanged target");
+    RECT oldFrame{}, oldTarget{}, movedFrame{}, movedTarget{};
+    CHECK(GetWindowRect(h, &oldFrame) && GetWindowRect(w, &oldTarget));
+    const auto grab = MAKELPARAM(px(98), px(16));
+    SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, grab);
+    CHECK(GetCapture() == h);
+    SendMessageW(h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(px(98) + 35, px(16) + 22));
+    // Both HWNDs must have moved before the event queue is pumped.
+    OffsetRect(&oldFrame, 35, 22);
+    OffsetRect(&oldTarget, 35, 22);
+    CHECK(GetWindowRect(h, &movedFrame) && EqualRect(&movedFrame, &oldFrame));
+    CHECK(GetWindowRect(w, &movedTarget) && EqualRect(&movedTarget, &oldTarget));
+    SendMessageW(h, WM_LBUTTONUP, 0, grab);
+    CHECK(GetCapture() != h);
+    pump();
+    CHECK(GetWindowRect(h, &movedFrame) && EqualRect(&movedFrame, &oldFrame));
+    puts("PASS atomic outer frame and target drag");
     for (int i = 0; i < 3; ++i) {
         const auto base = pixel(i, 0);
         SendMessageW(h, WM_MOUSEMOVE, 0, point(i));
@@ -191,13 +221,38 @@ int wmain(int argc, wchar_t **) {
     CHECK(!IsWindowVisible(h));
     change(4);
     CHECK(IsWindowVisible(h));
+    change(12);
+    CHECK((GetWindowLongW(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION);
+    click(2);
+    CHECK(IsZoomed(w));
+    SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(px(15), 1));
+    pump();
+    click(2);
+    CHECK(!IsZoomed(w));
+    change(13);
+    puts("PASS client-drawn frame retaining WS_CAPTION executes zoom and restore");
+    change(11);
+    click(2);
+    CHECK(IsZoomed(w));
+    SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(px(15), 1));
+    pump();
+    click(2);
+    CHECK(!IsZoomed(w));
+    click(1);
+    CHECK(IsIconic(w) && !IsWindowVisible(h));
+    change(5);
+    CHECK(!IsIconic(w) && IsWindowVisible(h));
+    click(0);
+    CHECK(UINT_PTR(GetPropW(w, L"VetoCount")) == 2);
+    puts("PASS custom frame consumes system commands but executes zoom, restore, minimize and one close");
+    SetWindowLongW(w, GWL_STYLE, before);
     change(10);
     CHECK(Eligible(w) && f.valid() && IsWindowVisible(h));
     CHECK(!styler::HasOuterTitleStyle(WS_POPUP | WS_SYSMENU, WS_EX_TOOLWINDOW));
     CHECK(!styler::HasOuterTitleStyle(WS_OVERLAPPEDWINDOW, WS_EX_NOACTIVATE));
     CHECK(!styler::HasOuterTitleStyle(WS_OVERLAPPEDWINDOW, WS_EX_TRANSPARENT));
     click(0);
-    CHECK(UINT_PTR(GetPropW(w, L"VetoCount")) == 2);
+    CHECK(UINT_PTR(GetPropW(w, L"VetoCount")) == 3);
     puts("PASS captioned tool and close veto, passive layers excluded");
     change(7);
     click(1);

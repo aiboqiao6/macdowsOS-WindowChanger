@@ -26,6 +26,7 @@ class Caption final : public FrameTitle {
     SystemZoomMenu zoomLoop;
     bool rtl{}, positional{}, tracking{}, popup{}, interrupted{}, writing{};
     UINT pending{}, slot{}, action{};
+    TitleSelectionBounds selectionBounds;
     unsigned revision{}, selected{}, ticket{};
     HMENU origin{};
     static UINT Expire() {
@@ -363,7 +364,7 @@ class Caption final : public FrameTitle {
         }
         // USER32 can repeat the highlight after a move or resize. Keep the
         // origin so a late lamp cannot reach a business item with the same ID.
-        if (pending && (TitleMoveOrResize(msg, l) || TitleEscape(msg, w)))
+        if (pending && (selectionBounds.Changed(root, msg, l) || TitleEscape(msg, w)))
             interrupted = true;
         if (msg == WM_MENUSELECT && tracking && l) {
             pending = 0;
@@ -372,6 +373,7 @@ class Caption final : public FrameTitle {
                 reinterpret_cast<HMENU>(l) == menu && Current() && Allowed(id) &&
                 !(GetMenuState(menu, At(id), MF_BYPOSITION) & MFS_DISABLED)) {
                 pending = id;
+                selectionBounds.Capture(root);
                 selected = revision;
                 action = Command(id);
                 origin = positional ? menu : nullptr;

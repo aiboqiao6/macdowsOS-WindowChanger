@@ -51,6 +51,11 @@ static HRESULT WINAPI WindowChangerExtend(HWND frame, const MARGINS *margins) {
     return result;
 }
 
+static BOOL WINAPI WindowChangerDispatch(HWND frame, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
+    if (msg == WM_CREATE) WindowChangerAwaitLayout(frame);
+    return CaptionDefWindowProc(frame, msg, w, l, result);
+}
+
 static FARPROC WINAPI WindowChangerDwmImport(unsigned event, PDelayLoadInfo info) {
     if (event != dliNotePreGetProcAddress || !info || !info->dlp.fImportByName ||
         _stricmp(info->szDll, "dwmapi.dll") != 0)
@@ -66,7 +71,7 @@ static FARPROC WINAPI WindowChangerDwmImport(unsigned event, PDelayLoadInfo info
     if (!strcmp(info->dlp.szProcName, "DwmExtendFrameIntoClientArea"))
         return (FARPROC)WindowChangerExtend;
     if (!strcmp(info->dlp.szProcName, "DwmDefWindowProc"))
-        return (FARPROC)CaptionDefWindowProc;
+        return (FARPROC)WindowChangerDispatch;
 #pragma warning(pop)
     return NULL;
 }

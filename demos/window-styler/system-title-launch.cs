@@ -1,5 +1,5 @@
 ﻿// Optional one-shot launch companion for the local --dwm-only release.
-// Only the two fixed Windows apps are accepted. No desktop hook or resident process.
+// Only the two fixed Windows apps are accepted. Event subscriptions end with launch.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -71,11 +71,11 @@ internal static class SystemTitleLaunch {
             string image = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
             using (Process.Start(new ProcessStartInfo(settings ? "ms-settings:" : image) {UseShellExecute=true})) {}
             var timer = Stopwatch.StartNew();
-            while (timer.ElapsedMilliseconds < 8000) {
+            using (var events = new TitleLaunch.WindowEvents(Zero))
+            do {
                 window = VisibleWindow(settings);
                 if (window != Zero) break;
-                Thread.Sleep(125);
-            }
+            } while (events.Next(8000 - timer.ElapsedMilliseconds));
             if (window == Zero) return 2;
             pid = TitleLaunch.Owner(window);
             born = TitleLaunch.Identity(pid, settings ? Path.Combine(Environment.SystemDirectory, "ApplicationFrameHost.exe") : image);

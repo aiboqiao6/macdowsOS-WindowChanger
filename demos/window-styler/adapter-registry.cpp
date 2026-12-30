@@ -218,7 +218,8 @@ bool AdapterRegistration::Matches(HWND window) const {
                    native_frame::FlutterCandidate(window, cls) || native_frame::SurfaceCandidate(window, true) ||
                    native_frame::ElectronSystemFrame(window, cls) || native_frame::CefViewsFrame(window, cls) ||
                    native_frame::ViewsDialogFrame(window, cls) || native_frame::WebViewFrame(window, true) ||
-                   native_frame::IslandFrame(window, true) || native_frame::ReservedFrameCandidate(window);
+                   native_frame::IslandFrame(window, true) || native_frame::ReservedFrameCandidate(window) ||
+                   native_frame::PendingSystemFrame(window);
         if (native_frame::Fixed(role)) {
             const DWORD style = GetWindowLongW(window, GWL_STYLE);
             return (native_frame::FixedStyle(window, style, role) ||

@@ -8,6 +8,8 @@
 #include "native-caption-access.h"
 #include "views-caption-access.h"
 #include "native-display-events.h"
+#include "native-zoom-menu.h"
+#include "caption-geometry.h"
 #include <memory>
 #include <vector>
 #include <windowsx.h>
@@ -1350,6 +1352,16 @@ struct Binding : std::enable_shared_from_this<Binding> {
     Row row{};
     RECT buttons[3]{}, previous{};
     int press{-1}, width{};
+    RECT pressFrame{}, pressClient{};
+    mutable InitialZoomMenu zoomState;
+    SystemZoomMenu zoomLoop;
+    bool beginPress(int index) {
+        if (!GetWindowRect(root, &pressFrame) || !GetClientRect(root, &pressClient))
+            return false;
+        press = index;
+        showFeedback(index);
+        return true;
+    }
     // Positive values show the hot command, negative values the held one.
     int feedback{};
     bool trackingLeave{};
@@ -1388,14 +1400,18 @@ struct Binding : std::enable_shared_from_this<Binding> {
         return !row.skinCount && !(row.advance && PtInRect(&moved, p)) &&
                (PtInRect(&previous, p) || (row.advance && PtInRect(&reserved, p)));
     }
-    static bool interruptsPress(UINT msg, WPARAM w, LPARAM l) {
-        if (msg == WM_WINDOWPOSCHANGED && l) {
-            const auto flags = reinterpret_cast<const WINDOWPOS *>(l)->flags;
-            return (flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW | SWP_FRAMECHANGED)) ||
-                   !(flags & SWP_NOMOVE) || !(flags & SWP_NOSIZE);
+    bool interruptsPress(UINT msg, WPARAM w, LPARAM l) const {
+        if (msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE) {
+            if (msg == WM_WINDOWPOSCHANGED && l &&
+                (reinterpret_cast<const WINDOWPOS *>(l)->flags & SWP_HIDEWINDOW))
+                return true;
+            // Activation can reassert the current size and position.
+            RECT frame{}, client{};
+            return press < 0 || IsIconic(root) || !GetWindowRect(root, &frame) || !EqualRect(&frame, &pressFrame) ||
+                   !GetClientRect(root, &client) || !EqualRect(&client, &pressClient);
         }
-        return msg == WM_CANCELMODE || msg == WM_ENABLE || msg == WM_SHOWWINDOW || msg == WM_DPICHANGED ||
-               msg == WM_SIZE || msg == WM_ENTERSIZEMOVE || msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE ||
+        return msg == WM_CANCELMODE || (msg == WM_ENABLE && !w) || (msg == WM_SHOWWINDOW && !w) || msg == WM_DPICHANGED ||
+               msg == WM_ENTERSIZEMOVE || msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE ||
                TitleDisplayChanged(msg) || (msg == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) ||
                (msg == WM_ACTIVATEAPP && !w) ||
                (msg == WM_SETTINGCHANGE && (w == SPI_SETNONCLIENTMETRICS || w == SPI_SETHIGHCONTRAST));
@@ -1512,16 +1528,31 @@ struct Binding : std::enable_shared_from_this<Binding> {
             (family == Family::Ribbon || family == Family::ComposedFrame || family == Family::SystemIsland ||
              family == Family::SingleBridge || family == Family::WebCaption) &&
             cmd == SC_RESTORE && IsZoomed(root);
+        if (i == 2 && menu && !ribbonRestore)
+            return zoomState.Enabled(root, cmd, true) ? cmd : 0;
         return !ribbonRestore && status != UINT(-1) && (status & (MF_GRAYED | MF_DISABLED)) ? 0 : cmd;
+    }
+    bool customPlacement() const {
+        const DWORD style = GetWindowLongW(root, GWL_STYLE);
+        if ((style & WS_CAPTION) != WS_CAPTION || family == Family::FixedPages || family == Family::PicturePages)
+            return true;
+        // A client-drawn title can retain WS_CAPTION for snap while handling
+        // the entire frame itself. Such hosts may consume WM_SYSCOMMAND.
+        RECT frame{}, client{};
+        return (family == Family::Views || family == Family::ClientRow || family == Family::WebPair ||
+                family == Family::WebCaption || family == Family::FlutterPanel) &&
+               GetWindowRect(root, &frame) && GetScreenClientRect(root, client) &&
+               !HasNativeCaption(style, GetWindowLongW(root, GWL_EXSTYLE), GetDpiForWindow(root),
+                                 client.top - frame.top, false, false);
     }
     void command(int i) {
         const auto cmd = valid() && i >= 0 && i < 3 && !IsRectEmpty(&buttons[i]) ? allowedCommand(i) : 0;
         if (!cmd || stopped)
             return;
-        if ((family == Family::FixedPages || family == Family::PicturePages) && cmd == SC_MINIMIZE)
-            ShowWindow(root, SW_MINIMIZE);
-        else if (cmd == SC_CLOSE)
+        if (cmd == SC_CLOSE)
             PostMessageW(root, WM_CLOSE, 0, 0);
+        else if (customPlacement())
+            ShowWindowAsync(root, cmd == SC_MINIMIZE ? SW_MINIMIZE : cmd == SC_RESTORE ? SW_RESTORE : SW_MAXIMIZE);
         else
             PostMessageW(root, WM_SYSCOMMAND, cmd, 0);
     }
@@ -1720,8 +1751,8 @@ struct Binding : std::enable_shared_from_this<Binding> {
                         SetForegroundWindow(self->root);
                         if (hit() == i && self->press < 0) {
                             self->pointerId = id;
-                            self->press = i;
-                            self->showFeedback(i);
+                            if (!self->beginPress(i))
+                                self->cancel();
                         }
                     }
                     return 0;
@@ -1753,15 +1784,13 @@ struct Binding : std::enable_shared_from_this<Binding> {
                     self->command(i);
             } else if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONUP) {
                 if (i >= 0 && msg != WM_RBUTTONUP) {
-                    if (msg == WM_LBUTTONDOWN && self->allowedCommand(i)) {
+                    if (self->allowedCommand(i)) {
                         SetForegroundWindow(self->root);
                         if (!self->valid() || self->bar != h || self->index(p) != i)
                             return 0;
                         SetCapture(h);
-                        if (GetCapture() == h) {
-                            self->press = i;
-                            self->showFeedback(i);
-                        }
+                        if (GetCapture() == h && !self->beginPress(i))
+                            self->cancel();
                     }
                 } else if (ClientToScreen(h, &p)) {
                     SendMessageW(self->root,
@@ -2364,7 +2393,9 @@ struct Binding : std::enable_shared_from_this<Binding> {
         // A window can move back to its original position or hide and
         // reappear without a change in its final button rectangles.
         // Release only our own capture, including during nested layout.
-        if ((self->press >= 0 || self->feedback) && interruptsPress(msg, w, l))
+        if (h == self->root && (msg == WM_ENTERMENULOOP || msg == WM_INITMENU || msg == WM_EXITMENULOOP))
+            self->zoomLoop.Observe(h, msg, w, &self->zoomState);
+        if ((self->press >= 0 || self->feedback) && self->interruptsPress(msg, w, l))
             self->cancel();
         // Invalidate before the framework handles the suggested rectangle.
         // It can dispatch nested input and resize messages synchronously.
@@ -2578,6 +2609,8 @@ struct Binding : std::enable_shared_from_this<Binding> {
     bool start(HWND h, HWND host, Family type) {
         root = h;
         owner = host;
+        if (GetWindowLongW(h, GWL_STYLE) & WS_SYSMENU)
+            zoomState.Capture(h);
         family = type == Family::CoveredIsland ? Family::SystemIsland : type;
         if (type == Family::FlutterPanel) {
             titleChild = FindWindowExW(h, nullptr, L"FLUTTERVIEW", nullptr);

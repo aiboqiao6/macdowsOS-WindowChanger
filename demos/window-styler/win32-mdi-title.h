@@ -84,6 +84,22 @@ inline bool TitleMoveOrResize(UINT msg, LPARAM l) {
     constexpr UINT unchanged = SWP_NOMOVE | SWP_NOSIZE;
     return msg == WM_WINDOWPOSCHANGED && l && (reinterpret_cast<const WINDOWPOS *>(l)->flags & unchanged) != unchanged;
 }
+// Repeated WINDOWPOS notifications are common during activation. Compare
+// with the rectangle at selection, so a real move (even a round trip)
+// cancels the command but a redundant frame pass does not.
+struct TitleSelectionBounds {
+    RECT frame{}, client{};
+    bool valid{};
+    void Capture(HWND root) {
+        valid = GetWindowRect(root, &frame) && GetClientRect(root, &client);
+    }
+    bool Changed(HWND root, UINT msg, LPARAM l) const {
+        if (!TitleMoveOrResize(msg, l)) return false;
+        RECT now{}, body{};
+        return msg == WM_ENTERSIZEMOVE || !valid || !GetWindowRect(root, &now) || !EqualRect(&frame, &now) ||
+               !GetClientRect(root, &body) || !EqualRect(&client, &body);
+    }
+};
 inline bool TitleEscape(UINT msg, WPARAM w) {
     return (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && w == VK_ESCAPE;
 }

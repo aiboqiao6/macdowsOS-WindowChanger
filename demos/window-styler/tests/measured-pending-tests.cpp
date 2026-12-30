@@ -78,6 +78,7 @@ namespace {
 int prints{}, closes{}, contacts{}, testBaseline{};
 bool painted{};
 int menuWidth{};
+HWND consumesSystemCommands{};
 bool island{}, invalidCommand{};
 HWND clientFrame{}, dialogFrame{}, compactFrame{}, fixedFrame{};
 bool compactPainted{};
@@ -87,6 +88,8 @@ POINT lastClick{-1, -1}, lastRelease{-2, -2};
 LRESULT CALLBACK Target(HWND h, UINT m, WPARAM w, LPARAM l) {
     RECT rc{};
     if (m == WM_DPICHANGED && h == fixtureRoot)
+        return 0;
+    if (m == WM_SYSCOMMAND && h == consumesSystemCommands)
         return 0;
     if (m == WM_CLOSE) {
         ++closes;
@@ -1019,6 +1022,12 @@ int main(int argc, char **argv) {
                 SendMessageW(h, msg, touch, body);
             CHECK(contacts==3);
             std::puts("PASS primary pointer, capture loss, cancellation, wrong key, mouse isolation, retired keys and body");
+            SendMessageW(bar, WM_LBUTTONDBLCLK, MK_LBUTTON, at);
+            WINDOWPOS repeated{h, nullptr, frame.left, frame.top, frame.right-frame.left, frame.bottom-frame.top,
+                               SWP_NOACTIVATE | SWP_NOZORDER};
+            SendMessageW(h, WM_WINDOWPOSCHANGED, 0, LPARAM(&repeated));
+            CHECK(GetCapture() == bar && release() == 3 && release() == 3);
+            std::puts("PASS repeated layout and double-click deliver one vetoable close per release");
             const int previousCloses = closes;
             for (int id = 1; id <= 3; ++id) {
                 HWND peer = GetDlgItem(bar,id);
@@ -1079,11 +1088,25 @@ int main(int argc, char **argv) {
             const HWND green = GetDlgItem(bar,3);
             wchar_t maximize[96]{}, restore[96]{}, again[96]{};
             CHECK(GetWindowTextW(green, maximize, ARRAYSIZE(maximize)));
-            ShowWindow(h, SW_MAXIMIZE);
+            consumesSystemCommands = h;
+            auto clickLamp = [&](int i) {
+                const auto pos = MAKELPARAM(MulDiv(10 + i * 20, dpi, 96), MulDiv(10, dpi, 96));
+                SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+                SendMessageW(bar, WM_LBUTTONUP, 0, pos);
+                pump(0);
+            };
+            clickLamp(2);
             CHECK(IsZoomed(h) && GetWindowTextW(green, restore, ARRAYSIZE(restore)) && wcscmp(maximize, restore));
-            ShowWindow(h, SW_RESTORE);
+            clickLamp(2);
             CHECK(!IsZoomed(h) && GetWindowTextW(green, again, ARRAYSIZE(again)) && !wcscmp(maximize, again));
             CHECK(IsWindowEnabled(green) && GetDlgItem(bar,3) == green);
+            clickLamp(1);
+            CHECK(IsIconic(h));
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            pump(0);
+            CHECK(!IsIconic(h) && !IsZoomed(h));
+            consumesSystemCommands = nullptr;
+            std::puts("PASS custom client consumes system commands but lamps change actual placement");
             RECT returned{};
             CHECK(GetWindowRect(bar, &returned) && EqualRect(&lights, &returned));
             testForeground = HWND_MESSAGE;

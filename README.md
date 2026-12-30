@@ -6,13 +6,13 @@
 
 WindowChanger 在支持的 Windows 标题栏左侧显示 macOS 风格的关闭、最小化、最大化按钮。控制器常驻托盘，Qt Quick 界面按需启动。界面布局参考 [MicaForEveryone](https://github.com/MicaForEveryone/MicaForEveryone)。
 
-## 当前运行版本 · 2026-12-30
+## 事件驱动版 · 2026-12-30
 
-[本机启动](out/release-20261230-measured/WindowChanger-DWM.lnk) · [完整包](out/release-20261230-measured/WindowChanger-Verified.zip) · [实测报告](out/framework-pass/measured-rows/report.md) · [网页标题](out/framework-pass/regions/web.md) · [203 个入口](out/framework-pass/regions/coverage.md) · [待验条件](out/framework-pass/regions/pending.md)
+[本机启动](out/release-20261230-events/WindowChanger-DWM.lnk) · [完整包](out/release-20261230-events/WindowChanger-Verified.zip) · [此前首次显示实测](out/framework-pass/folder-show/report.md) · [网页标题](out/framework-pass/regions/web.md) · [203 个入口](out/framework-pass/regions/coverage.md) · [待验条件](out/framework-pass/regions/pending.md)
 
 StartAllBack 切换菜单栏样式后，新开一个文件夹窗口。控制器按真实控件树选择经典菜单行或功能区，分别测量普通和最大化的客户区。Windows 7、10、11 三档在本机均通过新开、最大化、还原、最小化和恢复检查。见[原窗对照和测试范围](out/framework-pass/measured-rows/report.md)。
 
-标题行按实际命令、拖动区、业务占用和可用空间判断。三灯悬停显示 ×、−、+，按下加深，失焦变灰。原行无法接管时，符合条件的窗口使用带名称的圆角外围框。原入口直接启动的其他程序可能仍需托盘检查。已核对 203 个启动入口。历史清单中仍有 22 个独立主窗待验，另有登录后页面等单独场景。
+标题行按实际命令、拖动区、业务占用和可用空间判断。三灯悬停显示 ×、−、+，按下加深，失焦变灰。原行无法接管时，符合条件的窗口使用空心圆角外框。拖动外框顶栏时，原窗和外框一起移动。控制器在启动时检查一次，随后由窗口创建、显示、解除遮蔽、还原及前台变化等事件触发检查，不轮询窗口。直接子控件迟建时可从外框切回原行。此前已核对 203 个启动入口。历史清单中仍有 22 个独立主窗待验，另有登录后页面等单独场景。
 
 此前的 [MAUI 动态让位](out/framework-pass/regions/maui.md)、[SDL 3、LÖVE 和 JUCE](out/framework-pass/regions/engines.md)及 [GTK 3 和 GTK 4 宿主适配](out/framework-pass/toolkits/gtk.md)保留原始记录。
 
@@ -140,7 +140,7 @@ Win32 MDI 空工作区已验证原菜单、三灯位置、拖动命中和卸载�
 
 [侧栏验证](out/framework-pass/web-leading/report.md)已通过。lamp-state 控制器已启用，切换快照中验收范围内 8 个窗口已接管。图标行及带侧栏的 Vue 行以窗口最左端为起点。Qt Quick 单灯、双灯、三灯和镜像布局均从左端连续排布。最小化 Chromium 窗口首次后台恢复接管通过。原行适配的灯组排在图标、导航、菜单和标签之前。常规灯直径 12 DIP，中心距 20 DIP，首灯中心距左边缘 18 DIP。[旧皮肤主窗](out/framework-pass/skin-input/report.md)和 Electron 叠加标题在 150% 显示时均实测为 27、57、87 像素。只有关闭命令的浮窗保留单红灯。参见[原生菜单与分栏](out/framework-pass/edge-inset/report.md)、[浮动工具窗与启动画面](out/framework-pass/existing-pane/report.md)和[标签栏](out/framework-pass/first-controls/report.md)。
 
-控制器启动时检查一次，不订阅桌面窗口事件。已接入宿主可转发 DWM 调用，其他新窗口仍需[启动入口](out/release-20261228-native-origin/Launch/)或显式接管。303 覆盖原键并拦截指针输入，内部自动化命令及无障碍坐标可能保留。163 个启动目标和 198 个快捷方式已核对，尚未全机验收。
+该历史版本的控制器启动时检查一次，不订阅桌面窗口事件。已接入宿主可转发 DWM 调用，其他新窗口仍需[启动入口](out/release-20261228-native-origin/Launch/)或显式接管。303 覆盖原键并拦截指针输入，内部自动化命令及无障碍坐标可能保留。163 个启动目标和 198 个快捷方式已核对，尚未全机验收。
 
 完整 Flutter 单关闭键面板已在 150% 缩放下核验。红灯中心距可见面板左端 27 像素，原键区域在父窗与子视图均为标题命中。测试设置窗已通过新红灯关闭。
 
@@ -182,9 +182,7 @@ MFC 功能区与文档标题已统一原行 8 DIP 留白。普通、镜像、主
 
 Windows SDK Ribbon 的自动路径使用 301。窗口线程确认扩展 NetUI 标题、系统图标槽、拖动命中及快速访问命令间隙后，在客户区左端放入灯组。功能区和业务按钮保持原位。只有停靠区或空间不足时保留原控制键。
 
-当前以 `WindowStyler.exe --background --dwm-only` 运行，启动时核对已有可见窗口，后续仅处理已接入 DWM 转发的宿主通知，无桌面事件订阅。已打开的任务管理器已接管。未链接的窗口重新打开后可使用 Launch 入口，也可手动接管或暂停后恢复自动接管。切换启动参数前先从托盘还原并退出。
-
-默认模式下，启动完整包中的 `WindowChanger\WindowStyler.exe`。开启自动接管后，控制器按规则处理现有窗口，后续窗口由已接入的宿主通知。普通启动不订阅桌面创建事件。启动和恢复自动接管时也检查已有的隐藏标准标题，窗口保持隐藏。已最小化的窗口可在保持最小化的情况下接入，未就绪者等待首次还原。内置适配器直接执行接管，省去单独的布局预检。适配器仍按实际控件、架构和权限判断能否操作。未匹配的窗口保留原按钮。
+切换版本前先从托盘还原并退出旧版，再运行新目录的 `WindowChanger-DWM.cmd`。普通启动和 `--background --dwm-only` 均使用启动快照、宿主 DWM 转发及 Windows 事件通知。已接入的宿主可在创建阶段安排首次布局。其他程序依赖系统异步送达的窗口事件，无法保证在创建函数返回前完成。启动与恢复时会核对现有窗口，最小化窗口保持原状态。
 
 - **规则**　全局设置可由进程名、窗口类覆盖，窗口类优先。可以在窗口列表选择目标，也可以输入名称。切换标题栏主题、背景材质或圆角时，系统不支持的属性会保留原值。
 - **窗口管理**　按标题、进程、窗口类、框架或状态筛选，手动接管或还原单窗。手动还原会暂停自动接管。

@@ -37,83 +37,29 @@ int wmain() {
           "alert acknowledgement and cancellation suppress fallback, failures allow it");
 
     styler::AutoManageQueue queue;
-    check(queue.Ready(1, 10, 1000, true), "newly supported windows are immediately eligible");
-    check(queue.Ready(99, 990, 1000, true), "unseen products need no tested-product record");
-    check(queue.Ready(1, 10, 1500, true), "stable supported window becomes eligible");
-    queue.Failed(1, 1500);
-    check(!queue.Ready(1, 10, 6499, true) && queue.Ready(1, 10, 6500, true),
-          "temporary failure is retried after five seconds");
-    queue.Failed(1, 6500);
-    check(!queue.Ready(1, 10, 16499, true) && queue.Ready(1, 10, 16500, true),
-          "retry delay backs off instead of busy polling");
-    check(queue.Failed(1, 16500) && queue.NextDeadline() == 36500, "the last timed retry waits twenty seconds");
+    check(queue.Ready(1, 10, true) && queue.Ready(99, 990, true), "new frames are immediately eligible");
+    queue.WaitForWindowEvent(1);
+    check(!queue.Ready(1, 10, true) && !queue.ActivateOnce(1, 11) && queue.ActivateOnce(1, 10) &&
+              queue.Ready(1, 10, true), "only the matching activation releases a deferred frame");
+    queue.WaitForWindowEvent(1);
+    check(!queue.ActivateOnce(1, 10) && !queue.Ready(1, 10, true), "focus changes cannot loop on a decline");
     queue.RearmDeferred(1);
-    check(!queue.Ready(1, 10, 36499, true) && queue.Ready(1, 10, 36500, true),
-          "repeated window events do not override an active backoff");
-    check(!queue.Failed(1, 36500) && queue.NextDeadline() == UINT64_MAX &&
-              queue.TakeDue(UINT64_MAX).empty() && !queue.Ready(1, 10, 999999, true),
-          "exhausted windows stop scheduling timers");
-    queue.RearmDeferred(1);
-    check(queue.Ready(1, 10, 999999, true) && queue.Failed(1, 999999) && queue.NextDeadline() == 1004999,
-          "a new window event restores the initial retry budget");
-    check(queue.Ready(1, 11, 1000000, true), "a reused HWND with a new PID is immediately eligible");
-    check(!queue.Ready(2, 20, 2000, false) && !queue.Ready(2, 20, 9000, false),
-          "minimized or hidden windows remain deferred");
-    check(queue.Ready(2, 20, 9001, true), "restored supported windows have no artificial grace period");
-    queue.Failed(2, 9500);
-    queue.Allow(2);
-    check(queue.Ready(2, 20, 10000, true), "explicit retry has no per-window exclusion");
+    check(queue.Ready(1, 10, true), "a new layout event enables another attempt");
+    queue.WaitForWindowEvent(1);
+    check(queue.Ready(1, 11, true), "reused handles cannot inherit an old deferral");
+    check(!queue.Ready(2, 20, false) && queue.Ready(2, 20, true), "restore needs no grace period");
     queue.Prune({{2, 20}});
-    check(queue.Size() == 1, "destroyed windows and reused PIDs are pruned");
+    check(queue.Size() == 1, "prune stale identities");
+    queue.Forget(2);
+    queue.WaitForWindowEvent(2);
+    check(!queue.Size(), "a late result cannot recreate a retired entry");
+    queue.Ready(3, 30, true);
     queue.Reset();
-    check(queue.Size() == 0, "resuming automatic mode resets discovery state");
+    check(!queue.Size(), "pause clears discovery state");
     check(styler::settings::ValidTestId(L"controller-test-123"), "test settings accept a scoped safe identifier");
     check(!styler::settings::ValidTestId(L"..\\OtherTask") && !styler::settings::ValidTestId(L"") &&
               !styler::settings::ValidTestId(std::wstring(65, L'a')),
           "test identifiers cannot escape their settings namespace");
-    check(queue.NextDeadline() == UINT64_MAX && queue.TakeDue(1000).empty(), "no retry timer is needed when idle");
-    queue.Ready(5, 50, 1000, true);
-    queue.Failed(5, 1000);
-    check(queue.NextDeadline() == 6000 && queue.TakeDue(5999).empty() && queue.TakeDue(6000) == std::vector<uintptr_t>{5},
-          "only due windows are returned for deadline-driven retries");
-    check(queue.TakeDue(6000).empty() && queue.NextDeadline() == UINT64_MAX && queue.Ready(5, 50, 6000, true),
-          "taking a retry once cannot rearm an expired deadline while dispatch is pending");
-    queue.Ready(7, 70, 2000, true);
-    queue.Failed(7, 2000);
-    check(queue.NextDeadline() == 7000 && queue.TakeDue(6999).empty(),
-          "an already dispatched retry cannot starve another window");
-    check(queue.Failed(5, 6000) && queue.TakeDue(7000) == std::vector<uintptr_t>{7} &&
-              queue.NextDeadline() == 16000, "a second failure preserves backoff after dispatch");
-    queue.Allow(7);
-    check(queue.TakeDue(16000) == std::vector<uintptr_t>{5} && queue.TakeDue(999999).empty(),
-          "ownership change and skipped work leave no repeated wakeups");
-    queue.Forget(5);
-    queue.WaitForWindowEvent(5);
-    check(!queue.Failed(5, 16000) && queue.Size() == 0,
-          "a late result cannot reschedule a window removed during dispatch");
-    check(queue.NextDeadline() == UINT64_MAX, "destroyed windows release their retry timer");
-    queue.Ready(6, 60, 1000, true);
-    queue.Failed(6, 1000);
-    queue.WaitForWindowEvent(6);
-    check(queue.NextDeadline() == UINT64_MAX && queue.TakeDue(6000).empty() && !queue.Ready(6, 60, 6000, true),
-          "a declined layout cancels any scheduled retry");
-    queue.RearmDeferred(6);
-    check(queue.Ready(6, 60, 6000, true), "a new window event can retry a declined layout");
-    queue.WaitForWindowEvent(6);
-    check(queue.CanAwaitActivation(6,60) && !queue.ActivateOnce(6,61) && queue.ActivateOnce(6,60) &&
-          !queue.ActivateOnce(6,60) && queue.Ready(6,60,6001,true),
-          "only one foreground retry for the same owner");
-    check(!queue.Failed(6,6001) && !queue.CanAwaitActivation(6,60) && queue.NextDeadline()==UINT64_MAX &&
-          !queue.Ready(6,60,999999,true),"activation failure cannot start another timer cycle");
-    queue.WaitForWindowEvent(6);
-    check(!queue.CanAwaitActivation(6,60) && !queue.ActivateOnce(6,60),
-          "second decline cannot subscribe to further foreground changes");
-    queue.Forget(6);
-    check(queue.Ready(6,60,6002,true) && queue.Failed(6,6002) && !queue.ActivateOnce(6,60),
-          "real hide and show start a fresh budget without bypassing a scheduled retry");
-    queue.WaitForWindowEvent(6);
-    check(queue.ActivateOnce(6,60) && queue.Ready(6,61,6003,true) && queue.Failed(6,6003),
-          "reused handle does not inherit a foreground limit");
     using styler::settings::WindowRule;
     std::vector<WindowRule> rules{{}, {1, L"unseen.exe", true, {3, 2, 0}}, {2, L"AnyClass", false, {0, 3, 1}}};
     auto rule = styler::settings::ResolveRule(rules, L"UNSEEN.EXE", L"AnyClass");

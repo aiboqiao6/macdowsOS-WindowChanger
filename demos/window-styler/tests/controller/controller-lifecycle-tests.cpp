@@ -1028,19 +1028,32 @@ int FirstShowFixture(const std::wstring &exe) {
         HWND passive = create(WS_POPUP, 340, WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
         ShowWindow(passive, SW_SHOWNOACTIVATE);
         Pump(350);
+        const auto attempts = metric(11);
+        // CREATE can be delivered before or after ShowWindow. Destruction
+        // can interrupt either path. Minimized frames may only race preflight.
+        auto rejectedAttempt = [&](HWND target, LRESULT index, bool hiddenOnly) {
+            const auto source = AskController(owner, Metrics(), 42, index);
+            const auto attempted = reinterpret_cast<HWND>(AskController(owner, Metrics(), 40, index));
+            const auto accepted = AskController(owner, Metrics(), 47, index);
+            std::cout << "interrupted request " << index << " source=" << source
+                      << " target-match=" << (attempted == target) << " accepted=" << accepted << std::endl;
+            return attempted == target && (source == 1 || (!hiddenOnly && source == 0)) && accepted == 0;
+        };
         check(lease && GetPropW(first, styler::OwnerLeaseProperty) == lease && GetMenu(first) == menu &&
-              !Attached(passive) && metric(11) == 1, "coalesced hints, no work for passive or destroyed surfaces");
+              !Attached(passive) && metric(13) == 1 &&
+              (attempts == 1 || (attempts == 2 && rejectedAttempt(transient, 2, false))),
+              "coalesced hints, no lease for passive or destroyed surfaces");
         HWND delayed = create(WS_POPUP, 0);
         ShowWindow(delayed, SW_SHOWNOACTIVATE);
         Pump(260);
-        check(!Attached(delayed) && metric(18) == 4, "only the empty surface awaits layout");
+        check(!Attached(delayed) && metric(18) == 6, "only the empty surface awaits layout");
         SetWindowLongPtrW(delayed, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowPos(delayed, nullptr, 0, 0, 490, 260, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_FRAMECHANGED);
-        check(Until([&] { return ready(delayed); }, 3000) && metric(11) == 2 && metric(18) == 3, "late first layout without a second show");
+        check(Until([&] { return ready(delayed); }, 3000) && metric(11) == attempts + 1 && metric(18) == 5, "late first layout without a second show");
         HWND label = create(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 450, WS_EX_LAYERED);
         SetWindowTextW(label, L"");
         ShowWindow(label, SW_SHOWNOACTIVATE);
-        check(Until([&] { return metric(18) == 4; }, 1800) && !Attached(label), "untitled fallback waits for its name");
+        check(Until([&] { return metric(18) == 6; }, 1800) && !Attached(label), "untitled fallback waits for its name");
         SetWindowTextW(label, L"First show late title");
         auto outer = [&] {
             DWORD process{};
@@ -1048,13 +1061,17 @@ int FirstShowFixture(const std::wstring &exe) {
             return w && GetWindowThreadProcessId(w, &process) && process == controller.info.dwProcessId &&
                    IsWindowVisible(w);
         };
-        check(Until(outer, 2600) && !Attached(label) && metric(18) == 3, "late title creates one outer frame");
+        check(Until(outer, 2600) && !Attached(label) && metric(18) == 5, "late title creates one outer frame");
+        const auto beforeLate = metric(11);
         HWND late = create(WS_OVERLAPPEDWINDOW, 550);
         ShowWindow(late, SW_SHOWMINNOACTIVE);
         Pump(180);
-        check(IsIconic(late) && !Attached(late), "new minimized document stays minimized");
+        const auto beforeRestore = metric(11);
+        check(IsIconic(late) && !Attached(late) &&
+              (beforeRestore == beforeLate || (beforeRestore == beforeLate + 1 && rejectedAttempt(late, beforeRestore, true))),
+              "new minimized document stays minimized");
         ShowWindow(late, SW_SHOWNOACTIVATE);
-        check(Until([&] { return ready(late); }, 3000) && metric(11) == 3, "restore without focus or refresh");
+        check(Until([&] { return ready(late); }, 3000) && metric(11) == beforeRestore + 1 && metric(13) == 3, "restore without focus or refresh");
         check(GetForegroundWindow() == active, "foreground unchanged throughout discovery");
         AskController(owner, WM_COMMAND, 108);
         HWND paused = create(WS_OVERLAPPEDWINDOW, 520);
@@ -1062,10 +1079,31 @@ int FirstShowFixture(const std::wstring &exe) {
         Pump(320);
         check(!metric(6) && !Attached(paused) && !metric(18), "pause disarms automatic discovery");
         AskController(owner, WM_COMMAND, 108);
-        check(Until([&] { return ready(paused); }, 3500) && metric(11) == 4, "resume checks missed document once");
-        Exit(controller);
-        check(!outer(), "outer title gone after exit");
-        for (auto w : {first, delayed, late, paused, passive, label}) {
+        check(Until([&] { return ready(paused); }, 3500) && metric(11) == beforeRestore + 2 && metric(13) == 4, "resume checks missed document once");
+        HWND fixed = create(WS_CAPTION | WS_SYSMENU, 480);
+        ShowWindow(fixed, SW_SHOWNOACTIVATE);
+        check(Until([&] { return ready(fixed); }, 2200), "fixed close-only native row without manual refresh");
+        const auto startedHidden = metric(23);
+        const auto beforeEarly = GetForegroundWindow();
+        HWND early = create(WS_OVERLAPPEDWINDOW, 510);
+        check(Until([&] { return GetPropW(early, styler::PendingShowProperty) || Attached(early); }, 1800) &&
+              metric(23) == startedHidden + 1 &&
+              !IsWindowVisible(early) && GetForegroundWindow() == beforeEarly,
+              "CREATE starts preflight without showing or activating a document");
+        ShowWindow(early, SW_SHOWNOACTIVATE);
+        check(Until([&] { return ready(early); }, 2500), "first presentation completes the created document");
+        SetWindowLongPtrW(label, GWL_EXSTYLE, WS_EX_WINDOWEDGE);
+        SetWindowLongPtrW(label, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetWindowPos(label, nullptr, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE |
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        auto content = CreateWindowW(L"STATIC", L"Late content", WS_VISIBLE | WS_CHILD, 0, 0, 100, 40,
+                                     label, nullptr, wc.hInstance, nullptr);
+        check(content && Until([&] { return ready(label) && !outer(); }, 3000),
+              "direct child creation upgrades the outer frame to one native row");
+        // The fixture owns all target HWNDs. Pump while the host delivers detach.
+        PostMessageW(owner, Metrics(), 9, 0);
+        check(Until([&] { return controller.Done(); }, 4000) && !outer(), "outer title gone after exit");
+        for (auto w : {first, delayed, late, paused, passive, label, fixed, early}) {
             check(w && IsWindow(w) && !Attached(w) && !GetMenu(w), "original window restored");
             if (w) DestroyWindow(w);
         }
@@ -1116,11 +1154,11 @@ int SnapshotFixture(const std::wstring &exe) {
               "isolated snapshot controller")) {
         auto metric = [&](WPARAM key) { return AskController(owner, Metrics(), key); };
         auto refresh = [&] { PostMessageW(owner, WM_COMMAND, 102, 0); };
-        check(Until([&] { return metric(30) == 2; }, 2500) && metric(11) == 0 && metric(18) == 3,
-              "snapshot remembers cloaked frames with exactly three presentation events");
+        check(Until([&] { return metric(30) == 2; }, 2500) && metric(11) == 0 && metric(18) == 5,
+              "snapshot remembers cloaked frames with five discovery events");
         check(SetCloak(target, FALSE), "reveal first layout");
         check(Until([&] { return Attached(target) && GetMenu(target); }, 4000) &&
-                  !Attached(other) && metric(11) == 1 && metric(18) == 3,
+                  !Attached(other) && metric(11) == 1 && metric(18) == 5,
               "uncloak picks up only the revealed frame without refresh");
         const auto menu = GetMenu(target);
         const auto lease = GetPropW(target, styler::OwnerProperty);
@@ -1136,7 +1174,7 @@ int SnapshotFixture(const std::wstring &exe) {
               "paused refresh does not modify the second frame");
         AskController(owner, WM_COMMAND, 108);
         check(Until([&] { return Attached(other) && GetMenu(other); }, 4000) &&
-                  metric(11) == 2 && metric(18) == 3, "resume checks outstanding frames once");
+                  metric(11) == 2 && metric(18) == 5, "resume checks outstanding frames once");
         DestroyWindow(other);
         other = nullptr;
         check(metric(30) == 2, "destroy does not require a listener");
@@ -1164,7 +1202,7 @@ int SnapshotFixture(const std::wstring &exe) {
         check(metric(30) == 63, "no eager scan below the pruning threshold");
         auto last = transient();
         check(last && Until([&] { return metric(30) == 2; }, 3000) && metric(27) == 1 &&
-                  metric(11) == 2 && metric(18) == 3 && GetMenu(target) == menu &&
+                  metric(11) == 2 && metric(18) == 5 && GetMenu(target) == menu &&
                   GetPropW(target, styler::OwnerProperty) == lease && !Attached(last),
               "64th record prunes stale handles without a refresh or a new lease");
         if (last)
@@ -1207,7 +1245,7 @@ int SnapshotFixture(const std::wstring &exe) {
         refresh();
         Pump(200);
         check(hiddenLease && GetPropW(hidden, styler::OwnerLeaseProperty) == hiddenLease &&
-              !Attached(empty) && !GetMenu(empty) && metric(18) == 3 && metric(11) == 3,
+              !Attached(empty) && !GetMenu(empty) && metric(18) == 5 && metric(11) == 3,
               "empty proxy skipped without extra subscriptions or duplicate work");
         if (hidden) ShowWindow(hidden, SW_SHOWNOACTIVATE);
         check(hidden && !IsIconic(hidden) && GetMenu(hidden) && GetParent(content) == hidden &&
@@ -1243,7 +1281,7 @@ int SnapshotFixture(const std::wstring &exe) {
         if (check(stalled, "system identifies stalled tray thread")) {
             refresh();
             Pump(350);
-            check(metric(23) == attempts && !Attached(blocked.load()) && metric(18) == 3,
+            check(metric(23) == attempts && !Attached(blocked.load()) && metric(18) == 5,
                   "snapshot skips stalled document without waiting or adding a subscription");
         }
         resume = true;
@@ -1251,7 +1289,7 @@ int SnapshotFixture(const std::wstring &exe) {
                              "tray thread responsive again")) {
             refresh();
             check(Until([&] { return Attached(blocked.load()) && metric(24) == accepted + 1; }, 2300) &&
-                  metric(23) == attempts + 1 && metric(18) == 3 && !IsWindowVisible(blocked.load()) &&
+                  metric(23) == attempts + 1 && metric(18) == 5 && !IsWindowVisible(blocked.load()) &&
                   IsIconic(blocked.load()), "explicit refresh prepares recovered tray document once");
         }
         PostMessageW(owner, Metrics(), 9, 0);

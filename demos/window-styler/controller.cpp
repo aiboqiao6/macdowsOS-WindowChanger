@@ -38,7 +38,8 @@ constexpr int IdShow = 120, IdExit = 123;
 constexpr UINT TrayMessage = WM_APP + 21;
 constexpr UINT DiscoverMessage = WM_APP + 22;
 constexpr UINT FolderMessage = WM_APP + 25;
-constexpr UINT_PTR FolderTimer = 6;
+constexpr DWORD RevealEvents[]{EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
+                               EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_FOREGROUND};
 #ifdef STYLER_QT_FRONTEND
 constexpr UINT FrontendExitedMessage = WM_APP + 24;
 enum class FrontendChild {
@@ -75,26 +76,25 @@ struct App {
     HWND ruleSelector{}, ruleEnabled{}, theme{}, backdrop{}, corner{}, ruleKind{}, rulePattern{}, addRule{},
         deleteRule{};
     HWINEVENTHOOK lifecycle{};
-    // Exact notifications only. Neither focus nor pointer activity triggers discovery.
-    std::array<HWINEVENTHOOK, 3> reveals{};
+    // A deferred frame gets one activation opportunity per presentation.
+    std::array<HWINEVENTHOOK, std::size(RevealEvents)> reveals{};
     WORD discoveryGeneration{};
     styler::DeferredWindowEvents waits;
     std::vector<styler::settings::WindowRule> rules;
     std::map<HWND, styler::Candidate> known;
     std::set<HWND> pending;
     styler::FolderRegistration folders;
-    unsigned folderRequests{}, folderPass{};
+    bool foldersQueued{};
     struct DesktopHint {
         DWORD pid, thread;
         ULONGLONG folderBirth{};
-        bool systemReveal{};
+        bool systemReveal{}, creation{};
     };
     std::map<HWND, DesktopHint> desktopHints;
     size_t currentRule{};
     int page{};
     enum class Discovery {
         Idle,
-        Timer,
         Posted
     };
     Discovery discovery{};
@@ -188,19 +188,11 @@ void LaunchFrontend();
 #endif
 void LoadRuleEditor();
 void RulesChanged();
-void ScheduleDiscovery(bool presenting = false) {
+void ScheduleDiscovery() {
     if (!app.window || (!app.manageAll && !app.rulesDirty) || app.discovery == App::Discovery::Posted)
         return;
-    // A foreground notification can arm the debounce just before the
-    // restore/show notification. Promote that timer without posting twice.
-    if (presenting && PostMessageW(app.window, DiscoverMessage, 0, 0)) {
-        if (app.discovery == App::Discovery::Timer)
-            KillTimer(app.window, 4);
+    if (PostMessageW(app.window, DiscoverMessage, 0, 0))
         app.discovery = App::Discovery::Posted;
-        return;
-    }
-    if (app.discovery == App::Discovery::Idle && SetTimer(app.window, 4, 120, nullptr))
-        app.discovery = App::Discovery::Timer;
 }
 void CALLBACK WindowEvent(HWINEVENTHOOK hook, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) {
     if (!app.manageAll || !app.window || !window || object != OBJID_WINDOW || child != CHILDID_SELF)
@@ -251,50 +243,33 @@ ULONGLONG FolderBirth(HANDLE process) {
         return 0;
     return (ULONGLONG(created.dwHighDateTime) << 32) | created.dwLowDateTime;
 }
-unsigned CollectFolders() {
+constexpr const wchar_t *FolderClasses[]{L"CabinetWClass", L"ExploreWClass"};
+void CollectFolders() {
     // A registration can precede publication of its dispatch object.
     // Match the actual folder frames only, without querying unrelated apps,
     // folder paths or the contents of any tab.
-    if (!app.manageAll || !app.folders.Active() || !app.session || app.exiting) return 0;
-    unsigned added{};
-    for (auto cls : {L"CabinetWClass", L"ExploreWClass"}) {
+    if (!app.manageAll || !app.folders.Active() || !app.session || app.exiting) return;
+    for (auto cls : FolderClasses) {
         for (HWND window{}; (window = FindWindowExW(nullptr, window, cls, nullptr));) {
             DWORD pid{};
             const DWORD thread = GetWindowThreadProcessId(window, &pid);
             if (!thread || !pid || app.pending.contains(window) || !IsWindowVisible(window) ||
-                IsIconic(window) || app.session->Owns(window) || app.frames.owns(window) ||
+                IsIconic(window) || app.session->Owns(window) ||
                 !FindWindowExW(window, nullptr, L"ShellTabWindowClass", nullptr))
                 continue;
-            const auto known = app.known.find(window);
-            if (known != app.known.end() && known->second.pid == pid) continue;
             const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
             if (!process) continue;
             const auto birth = FolderBirth(process);
             CloseHandle(process);
             if (!birth) continue;
+            app.queue.RearmDeferred(reinterpret_cast<uintptr_t>(window));
             app.desktopHints.insert_or_assign(window, App::DesktopHint{pid, thread, birth});
             app.pending.insert(window);
-            ++added;
         }
     }
-    if (added) ScheduleDiscovery(true);
-    return added;
-}
-// Registration can precede both visibility and creation of the tab host.
-// Coalesce a burst, consume one request per new frame, then stop. Tabs in
-// existing windows and abandoned registrations expire after the last pass.
-void ScheduleFolders() {
-    constexpr UINT delays[]{250, 500, 1000, 2000};
-    if (app.folderRequests && app.folderPass < ARRAYSIZE(delays) &&
-        SetTimer(app.window, FolderTimer, delays[app.folderPass], nullptr)) {
-        ++app.folderPass;
-        return;
-    }
-    app.folderPass = app.folderRequests = 0;
 }
 void StopFolders() {
-    KillTimer(app.window, FolderTimer);
-    app.folderPass = app.folderRequests = 0;
+    app.foldersQueued = false;
     app.folders.Stop();
 }
 bool DesktopFrameMatches(HWND frame, const App::DesktopHint &hint) {
@@ -303,7 +278,7 @@ bool DesktopFrameMatches(HWND frame, const App::DesktopHint &hint) {
            GetWindowThreadProcessId(frame, &pid) == hint.thread && pid == hint.pid &&
            (hint.folderBirth ? FindWindowExW(frame, nullptr, L"ShellTabWindowClass", nullptr) != nullptr :
                                hint.systemReveal || GetPropW(frame, styler::presentation::sentKey) == app.window) &&
-           styler::IsDesktopTopLevelWindow(frame) && IsWindowVisible(frame) && !IsIconic(frame);
+           styler::IsDesktopTopLevelWindow(frame) && (hint.creation || IsWindowVisible(frame)) && !IsIconic(frame);
 }
 bool StandardDesktopFrame(HWND frame, const App::DesktopHint &hint) {
     DWORD session{}, ownSession{};
@@ -326,11 +301,19 @@ bool StandardDesktopFrame(HWND frame, const App::DesktopHint &hint) {
 // A process that does not link the DWM client has no way to publish its
 // first frame. Listen outside the process and feed the same guarded queue.
 // Do not run inspection or a synchronous layout handshake in the callback.
-constexpr DWORD RevealEvents[]{EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND};
+bool ExistingHiddenCaption(HWND window);
 void CALLBACK DesktopReveal(HWINEVENTHOOK hook, DWORD event, HWND frame, LONG object, LONG child, DWORD, DWORD) {
     if (!app.manageAll || app.exiting || !app.window || !app.session || !frame ||
-        object != OBJID_WINDOW || child != CHILDID_SELF || !styler::IsDesktopTopLevelWindow(frame))
+        object != OBJID_WINDOW || child != CHILDID_SELF)
         return;
+    // A title host may be created after the top-level SHOW.
+    const auto source = frame;
+    if (!styler::IsDesktopTopLevelWindow(frame)) {
+        if (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_SHOW) return;
+        frame = GetAncestor(source, GA_PARENT);
+        if (!frame || !app.known.contains(frame) || !IsWindowVisible(source) ||
+            !styler::IsDesktopTopLevelWindow(frame)) return;
+    }
     if (event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_OBJECT_NAMECHANGE) {
         if (!app.waits.Waiting(frame, event, hook)) return;
         RECT bounds{};
@@ -341,23 +324,33 @@ void CALLBACK DesktopReveal(HWINEVENTHOOK hook, DWORD event, HWND frame, LONG ob
         return;
     DWORD pid{};
     const auto thread = GetWindowThreadProcessId(frame, &pid);
+    const bool creation = event == EVENT_OBJECT_CREATE && source == frame && ExistingHiddenCaption(frame);
     if (!thread || !pid || pid == GetCurrentProcessId() || pid == app.frontendPid ||
-        (app.scopePid && app.scopePid != pid) || !IsWindowVisible(frame) || IsIconic(frame) ||
-        app.pending.contains(frame) || app.desktopHints.size() >= 128 || Managed(frame))
+        (app.scopePid && app.scopePid != pid) || (!creation && !IsWindowVisible(frame)) || IsIconic(frame) ||
+        app.pending.contains(frame) || app.session->Owns(frame) || GetPropW(frame, styler::OwnerProperty))
         return;
     const auto style = GetWindowLongW(frame, GWL_STYLE), ex = GetWindowLongW(frame, GWL_EXSTYLE);
     if ((style & WS_CHILD) || ((ex & WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW) &&
         !(style & (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME)) &&
         (!(ex & WS_EX_LAYERED) || (ex & WS_EX_TRANSPARENT))))
         return;
+    const auto key = reinterpret_cast<uintptr_t>(frame);
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        if (app.known.contains(frame) && !app.queue.ActivateOnce(key, pid)) return;
+    } else {
+        if (source != frame) {
+            DWORD childPid{};
+            if (!GetWindowThreadProcessId(source, &childPid) || childPid != pid) return;
+        }
+        app.queue.RearmDeferred(key);
+    }
     // Only this callback can set systemReveal. Window messages still require
     // the publishing host's property. Both routes revalidate user and HWND.
-    app.desktopHints.insert_or_assign(frame, App::DesktopHint{pid, thread, 0, true});
+    app.desktopHints.insert_or_assign(frame, App::DesktopHint{pid, thread, 0, true, creation});
     app.pending.insert(frame);
-    ScheduleDiscovery(true);
+    ScheduleDiscovery();
 }
 void WatchReveals(bool enable) {
-    static_assert(ARRAYSIZE(RevealEvents) == std::tuple_size_v<decltype(app.reveals)>);
     for (size_t i = 0; i < app.reveals.size(); ++i) {
         auto &hook = app.reveals[i];
         if (enable && !hook) {
@@ -373,19 +366,16 @@ void WatchReveals(bool enable) {
 // A zero-sized proxy may acquire its first layout after SHOW. A layered
 // frame may also receive its title after the original layout was declined.
 // Wait only for the missing fact, never for mouse input or a focus event.
-void AwaitDesktopLayout(HWND frame, DWORD pid) {
+void AwaitDesktopLayout(HWND frame, DWORD pid, DWORD event) {
     if (!app.dwmOnly || !app.manageAll || app.exiting || !IsWindowVisible(frame) ||
-        IsIconic(frame) || Managed(frame) || IsHungAppWindow(frame)) return;
-    RECT bounds{};
-    if (!GetWindowRect(frame, &bounds)) return;
-    const auto event = IsRectEmpty(&bounds) ? EVENT_OBJECT_LOCATIONCHANGE : EVENT_OBJECT_NAMECHANGE;
+        IsIconic(frame) || app.session->Owns(frame) || IsHungAppWindow(frame)) return;
     if (event == EVENT_OBJECT_NAMECHANGE &&
-        (!styler::HasOuterTitleStyle(GetWindowLongW(frame, GWL_STYLE), GetWindowLongW(frame, GWL_EXSTYLE)) ||
-         GetWindowTextLengthW(frame))) return;
+        !styler::HasOuterTitleStyle(GetWindowLongW(frame, GWL_STYLE), GetWindowLongW(frame, GWL_EXSTYLE))) return;
     const App::DesktopHint hint{pid, GetWindowThreadProcessId(frame, nullptr), 0, true};
     if (!StandardDesktopFrame(frame, hint) || app.waits.Count() >= 128 ||
         !app.waits.Await(frame, pid, event, DesktopReveal)) return;
     // Re-read after subscribing in case the transition raced registration.
+    RECT bounds{};
     if ((event == EVENT_OBJECT_LOCATIONCHANGE && GetWindowRect(frame, &bounds) && !IsRectEmpty(&bounds)) ||
         (event == EVENT_OBJECT_NAMECHANGE && GetWindowTextLengthW(frame))) {
         app.waits.Forget(frame);
@@ -435,8 +425,6 @@ void UpdateDiscoveryEvents(bool enable) {
     app.createdWhileWatching.clear();
     app.queue.Reset();
     app.pending.clear();
-    KillTimer(app.window, 4);
-    KillTimer(app.window, 5);
     app.discovery = App::Discovery::Idle;
     // Ignore queued events across pause/resume without pumping unrelated
     // synchronous messages while the controller is changing state.
@@ -930,7 +918,11 @@ bool PrepareHiddenTitle(HWND target, DWORD pid, unsigned source) {
     if (!app.scope.testId.empty())
         QueryPerformanceCounter(&started);
     auto candidate = styler::InspectInline(target, timing);
-    if (!candidate.supported)
+    // A first show/minimize can occur during inspection. Only snapshots
+    // may prepare tray documents. Tao needs its WRY child before handoff.
+    if (!candidate.supported || candidate.pid != pid || IsWindowVisible(target) ||
+        bool(IsIconic(target)) != hiddenMinimized ||
+        (candidate.className == L"Tauri Window" && !FindWindowExW(target, nullptr, L"WRY_WEBVIEW", nullptr)))
         return false;
     auto rule = RuleFor(candidate);
     if (!rule.inject)
@@ -958,14 +950,11 @@ bool PrepareHiddenTitle(HWND target, DWORD pid, unsigned source) {
     return prepared.ok;
 }
 void ManageWindows() {
-    KillTimer(app.window, 4);
-    KillTimer(app.window, 5);
     app.discovery = App::Discovery::Idle;
     if (app.scanning || (!app.manageAll && !app.rulesDirty && !app.fullDiscovery) ||
         (!app.scope.testId.empty() && !app.scopePid && !app.desktopStartup))
         return;
     app.scanning = true;
-    auto now = GetTickCount64();
     bool changed = false;
     [[maybe_unused]] const bool initialInventory = app.fullDiscovery;
     if (app.fullDiscovery) {
@@ -996,8 +985,10 @@ void ManageWindows() {
             // or incomplete window may now have its first usable title. This
             // branch runs on a requested snapshot, never on individual hints.
             if (app.rulesDirty || known == app.known.end() || known->second.pid != pid ||
-                (app.dwmOnly && app.manageAll && !app.session->Owns(window)))
+                (app.dwmOnly && app.manageAll && !app.session->Owns(window))) {
+                app.queue.RearmDeferred(reinterpret_cast<uintptr_t>(window));
                 app.pending.insert(window);
+            }
             identities.emplace_back(reinterpret_cast<uintptr_t>(window), pid);
         }
         changed = std::erase_if(app.known, [&](const auto &entry) { return !alive.contains(entry.first); }) != 0 ||
@@ -1009,19 +1000,23 @@ void ManageWindows() {
     }
     if (app.dwmOnly && app.waits.Count())
         app.waits.ForgetRetired();
-    for (auto key : app.queue.TakeDue(now))
-        app.pending.insert(reinterpret_cast<HWND>(key));
     unsigned operations{};
     while (!app.pending.empty() && operations < 2) {
         auto window = *app.pending.begin();
         app.pending.erase(app.pending.begin());
-        if (auto hint = app.desktopHints.extract(window);
-            !hint.empty() && (!StandardDesktopFrame(window, hint.mapped()) || IsHungAppWindow(window) ||
-                              (hint.mapped().systemReveal && Managed(window))))
+        auto hint = app.desktopHints.extract(window);
+        if (!hint.empty() && (!StandardDesktopFrame(window, hint.mapped()) || IsHungAppWindow(window) ||
+                              (hint.mapped().systemReveal && app.session->Owns(window))))
             continue;
         auto key = reinterpret_cast<uintptr_t>(window);
         DWORD pid{};
         GetWindowThreadProcessId(window, &pid);
+        if (!hint.empty() && hint.mapped().creation && app.manageAll && ExistingHiddenCaption(window)) {
+            const auto previous = app.hiddenAttempts;
+            const bool prepared = PrepareHiddenTitle(window, pid, 1);
+            operations += app.hiddenAttempts != previous;
+            if (prepared || !IsWindowVisible(window)) continue;
+        }
         const auto hidden = app.hiddenAtEnable.extract(window);
         if (!hidden.empty() && hidden.mapped() == pid && app.manageAll &&
             (app.dwmOnly ? styler::HiddenMinimizedFrame(window) : ExistingHiddenCaption(window))) {
@@ -1070,9 +1065,12 @@ void ManageWindows() {
         const bool prepareIconic =
             iconic && (app.dwmOnly || WatchDesktopStartup()) &&
             (app.rulesDirty || !app.waits.Waiting(window, EVENT_SYSTEM_MINIMIZEEND));
-        const bool ready = !owned && app.manageAll && app.queue.Ready(key, pid, now, !iconic || prepareIconic);
+        const bool ready = !owned && app.manageAll && app.queue.Ready(key, pid, !iconic || prepareIconic);
         if (!owned && app.manageAll && !ready && !iconic && knownBefore && !app.rulesDirty)
             continue;
+        RECT initialBounds{};
+        const bool emptyAtShow = app.dwmOnly && !owned && !iconic && GetWindowRect(window, &initialBounds) &&
+                                 IsRectEmpty(&initialBounds);
         if (!owned || found == app.known.end() || found->second.pid != pid)
             found = app.known.insert_or_assign(window, styler::InspectInline(window)).first;
         const auto &candidate = found->second;
@@ -1112,10 +1110,13 @@ void ManageWindows() {
             if (app.manageAll && rule.inject && !candidate.supported) {
                 if (ApplyOuter(candidate, rule))
                     ++operations;
-                else
-                    AwaitDesktopLayout(window, pid);
+                else if (emptyAtShow || candidate.title.empty())
+                    AwaitDesktopLayout(window, pid, emptyAtShow ? EVENT_OBJECT_LOCATIONCHANGE : EVENT_OBJECT_NAMECHANGE);
             }
-            app.queue.Forget(key);
+            if (app.dwmOnly && app.manageAll && rule.inject && !iconic && candidate.outerAllowed)
+                app.queue.WaitForWindowEvent(key);
+            else
+                app.queue.Forget(key);
             continue;
         }
         if (!ready)
@@ -1132,11 +1133,10 @@ void ManageWindows() {
         // CREATE can arrive out of context while the GUI thread is still
         // committing its first frame. A visible Apply would first cancel the
         // pending request, even if the new row has already been installed.
-        // Leave it alone. A bounded queue entry covers a declined handoff.
+        // Leave it alone until a real layout or presentation notification.
         const auto pendingShow = GetPropW(window, styler::PendingShowProperty);
         if (pendingShow && pendingShow == GetPropW(window, styler::RequestProperty)) {
-            if (!app.dwmOnly)
-                app.queue.Failed(key, GetTickCount64());
+            app.queue.Forget(key);
             continue;
         }
         ++operations;
@@ -1147,35 +1147,18 @@ void ManageWindows() {
         if (result.ok) {
             ++app.autoAccepted;
             app.queue.Allow(key);
-        } else if (app.frames.owns(window) && (app.dwmOnly || result.layoutDeclined)) {
-            app.queue.Forget(key);
-        } else if (result.waitingForShow && app.session->Owns(window)) {
-            // The framework owns completion and cancellation. Do not retry
-            // an asynchronous title load on a discovery deadline.
+        } else if (app.session->Owns(window)) {
             app.queue.Allow(key);
-        } else if (app.dwmOnly) {
-            // A later presentation can retry without waiting for activation.
-            if (!result.waitingForShow && candidate.title.empty())
-                AwaitDesktopLayout(window, pid);
-            app.queue.Forget(key);
-        } else if (prepareIconic && app.manageAll && !app.session->Owns(window)) {
+        } else if (prepareIconic && app.manageAll) {
             deferPresentation();
-        } else if (result.layoutDeclined) {
-            app.queue.WaitForWindowEvent(key);
-            if (app.manageAll && app.queue.CanAwaitActivation(key, pid))
-                app.waits.Await(window, pid, EVENT_SYSTEM_FOREGROUND, WindowEvent);
         } else {
-            const bool retry = app.queue.Failed(key, GetTickCount64());
-            // A transient failure can defer the next in-place attempt for
-            // several seconds. Keep the existing bounded retry schedule but
-            // show a single outer frame meanwhile. ApplyConfigured removes
-            // it as soon as the original row takes ownership.
-            if (app.manageAll && !result.waitingForShow && !iconic && ApplyOuter(candidate, rule))
-                continue;
-            if (!retry && app.manageAll && app.known.contains(window) && app.queue.CanAwaitActivation(key, pid))
+            if (!result.waitingForShow && !result.layoutDeclined && !app.dwmOnly && app.manageAll)
+                ApplyOuter(candidate, rule);
+            if (!result.waitingForShow && candidate.title.empty())
+                AwaitDesktopLayout(window, pid, EVENT_OBJECT_NAMECHANGE);
+            app.queue.WaitForWindowEvent(key);
+            if (!app.dwmOnly && app.manageAll && app.queue.CanAwaitActivation(key, pid))
                 app.waits.Await(window, pid, EVENT_SYSTEM_FOREGROUND, WindowEvent);
-            app.status =
-                retry ? L"部分窗口注入尚未成功，稍后自动重试" : L"部分窗口注入尚未成功，等待窗口状态变化或手动重试";
         }
     }
     app.scanning = false;
@@ -1193,15 +1176,6 @@ void ManageWindows() {
         UpdateState();
     if (!app.pending.empty())
         ScheduleDiscovery();
-    else if (app.manageAll) {
-        auto deadline = app.queue.NextDeadline();
-        if (deadline != UINT64_MAX) {
-            auto tick = GetTickCount64();
-            SetTimer(app.window, 5,
-                     static_cast<UINT>(std::clamp<ULONGLONG>(deadline > tick ? deadline - tick : 1, 1, 60000)),
-                     nullptr);
-        }
-    }
 }
 void Paint() {
     PAINTSTRUCT paint{};
@@ -1577,16 +1551,18 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         // pass applies the same opt-in, identity and layout policy as startup.
         const auto target = reinterpret_cast<HWND>(lp);
         if (!app.manageAll || !app.session || app.exiting || !wp || !target ||
-            GetPropW(window, styler::presentation::desktopKey) != window ||
-            app.pending.contains(target) || app.desktopHints.size() >= 128)
+            GetPropW(window, styler::presentation::desktopKey) != window)
             return 0;
         DWORD pid{};
         const auto thread = GetWindowThreadProcessId(target, &pid);
         const App::DesktopHint hint{pid, thread};
         if (wp == pid && DesktopFrameMatches(target, hint) && !app.session->Owns(target)) {
-            app.desktopHints.emplace(target, hint);
-            app.pending.insert(target);
-            ScheduleDiscovery(true);
+            app.queue.RearmDeferred(reinterpret_cast<uintptr_t>(target));
+            if (!app.pending.contains(target)) {
+                app.desktopHints.emplace(target, hint);
+                app.pending.insert(target);
+            }
+            ScheduleDiscovery();
         }
         return 0;
     }
@@ -1596,8 +1572,9 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (app.manageAll && app.session && wp && GetWindowThreadProcessId(target, &pid) && pid == wp &&
             GetPropW(target, styler::presentation::sentKey) == window && IsWindowVisible(target) &&
             styler::IsDesktopTopLevelWindow(target) && !app.session->Owns(target)) {
+            app.queue.RearmDeferred(reinterpret_cast<uintptr_t>(target));
             app.pending.insert(target);
-            ScheduleDiscovery(true);
+            ScheduleDiscovery();
         }
         return 0;
     }
@@ -2076,7 +2053,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             // Never require a second event to discover an already visible caption.
             if (!app.known.contains(target)) {
                 app.pending.insert(target);
-                ScheduleDiscovery(true);
+                ScheduleDiscovery();
             }
             return 0;
         }
@@ -2109,13 +2086,16 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 } else if (wp == EVENT_OBJECT_SHOW || wp == EVENT_OBJECT_UNCLOAKED || wp == EVENT_SYSTEM_MINIMIZEEND)
                     app.queue.RearmDeferred(key);
                 app.pending.insert(target);
-                ScheduleDiscovery(wp == EVENT_OBJECT_SHOW || wp == EVENT_OBJECT_UNCLOAKED ||
-                                  wp == EVENT_SYSTEM_MINIMIZEEND);
+                ScheduleDiscovery();
             }
         }
         return 0;
     }
     case DiscoverMessage:
+        if (app.foldersQueued) {
+            app.foldersQueued = false;
+            CollectFolders();
+        }
         ManageWindows();
         return 0;
 #ifdef STYLER_QT_FRONTEND
@@ -2125,24 +2105,9 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 #endif
     case FolderMessage:
         if (wp == app.discoveryGeneration && app.manageAll && !app.exiting && app.folders.Active()) {
-            ++app.folderRequests;
-            if (app.folderPass != 1) {
-                app.folderPass = 0;
-                ScheduleFolders();
-            }
+            app.foldersQueued = true;
+            ScheduleDiscovery();
         }
-        return 0;
-    case WM_TIMER:
-        if (wp == FolderTimer) {
-            KillTimer(window, FolderTimer);
-            if (!app.folderPass) return 0;
-            const auto found = CollectFolders();
-            app.folderRequests -= std::min(found, app.folderRequests);
-            ScheduleFolders();
-            return 0;
-        }
-        if ((wp == 4 && app.discovery == App::Discovery::Timer) || wp == 5)
-            ManageWindows();
         return 0;
     case WM_DESTROY:
         RemovePropW(window, styler::AutomaticDialogsProperty);

@@ -1,6 +1,7 @@
 #pragma once
 #include "protocol.h"
 #include "caption-light.h"
+#include "caption-geometry.h"
 #include "startup-window-role.h"
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -12,7 +13,7 @@
 
 namespace styler::outer {
 // Last resort only. The window manager owns this separate, hollow window.
-// Never change the target's style, owner, placement, controls or client area.
+// Preserve target style, owner and contents. Move both windows on an explicit drag.
 inline constexpr wchar_t ClassName[] = L"Macdows.WindowStyler.OuterTitle.v1";
 inline constexpr UINT Retire = WM_APP + 41, Sync = WM_APP + 42;
 
@@ -104,7 +105,9 @@ class Frame {
     std::wstring title;
     int hot{-1}, pressed{-1};
     bool expanded{}, queued{}, active{}, retiring{};
-    unsigned pendingChecks{};
+    bool dragging{};
+    POINT anchor{};
+    RECT startWindow{}, startFrame{};
     std::array<HWINEVENTHOOK, 5> hooks{};
     static inline std::map<HWINEVENTHOOK, Frame *> owners;
 
@@ -126,9 +129,13 @@ class Frame {
         auto it = owners.find(hook);
         if (it == owners.end()) return;
         auto &f = *it->second;
+        if (event == EVENT_SYSTEM_FOREGROUND) {
+            if (f.active != (w == f.target)) f.queue();
+            return;
+        }
         if (w != f.target || object != OBJID_WINDOW || child != CHILDID_SELF) return;
         if (event == EVENT_OBJECT_DESTROY) f.retire();
-        else f.queue();
+        else if (!f.dragging || event != EVENT_OBJECT_LOCATIONCHANGE) f.queue();
     }
     bool subscribe() {
         constexpr DWORD ranges[][2]{{EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE},
@@ -137,7 +144,9 @@ class Frame {
                                     {EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND},
                                     {EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND}};
         for (size_t i = 0; i < hooks.size(); ++i) {
-            auto hook = SetWinEventHook(ranges[i][0], ranges[i][1], nullptr, Event, pid, thread, WINEVENT_OUTOFCONTEXT);
+            const bool foreground = ranges[i][0] == EVENT_SYSTEM_FOREGROUND;
+            auto hook = SetWinEventHook(ranges[i][0], ranges[i][1], nullptr, Event,
+                                        foreground ? 0 : pid, foreground ? 0 : thread, WINEVENT_OUTOFCONTEXT);
             if (!hook) return false;
             hooks[i] = hook;
             owners.emplace(hook, this);
@@ -158,16 +167,62 @@ class Frame {
         if (i == 2 && (style & WS_MAXIMIZEBOX)) return IsZoomed(target) ? SC_RESTORE : SC_MAXIMIZE;
         return 0;
     }
+    bool customPlacement() const {
+        const auto style = GetWindowLongW(target, GWL_STYLE);
+        if ((style & WS_CAPTION) != WS_CAPTION) return true;
+        // A borderless client can keep WS_CAPTION for snap and shadows.
+        const WindowGeometryScope scope(target);
+        RECT frame{}, client{};
+        return GetWindowRect(target, &frame) && GetScreenClientRect(target, client) &&
+               !HasNativeCaption(style, GetWindowLongW(target, GWL_EXSTYLE), GetDpiForWindow(target),
+                                 client.top - frame.top, false, false);
+    }
     void invoke(int role) {
         if (auto cmd = command(role)) {
             SetForegroundWindow(target);
-            if (same() && command(role) == cmd) PostMessageW(target, WM_SYSCOMMAND, cmd, 0);
+            if (command(role) != cmd) return;
+            // Custom frames can consume WM_SYSCOMMAND without forwarding it.
+            // Send a single close request so that save prompts and vetoes still run.
+            if (cmd == SC_CLOSE) PostMessageW(target, WM_CLOSE, 0, 0);
+            else if (customPlacement())
+                ShowWindowAsync(target, cmd == SC_MINIMIZE ? SW_MINIMIZE : cmd == SC_RESTORE ? SW_RESTORE : SW_MAXIMIZE);
+            else PostMessageW(target, WM_SYSCOMMAND, cmd, 0);
         }
     }
     void cancel() {
+        if (dragging) {
+            dragging = false;
+            queue();
+        }
         pressed = hot = -1;
         if (GetCapture() == hwnd) ReleaseCapture();
         InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    void startDrag(POINT pt) {
+        if (!same() || !IsWindowEnabled(target) || !ClientToScreen(hwnd, &pt)) return;
+        SetForegroundWindow(target);
+        if (IsZoomed(target)) {
+            // Windows supplies restore-under-pointer and snap for a maximized frame.
+            PostMessageW(target, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+            return;
+        }
+        if (!GetWindowRect(target, &startWindow) || !GetWindowRect(hwnd, &startFrame)) return;
+        anchor = pt;
+        SetCapture(hwnd);
+        dragging = GetCapture() == hwnd;
+    }
+    void moveDrag(POINT pt) {
+        if (GetCapture() != hwnd || !same() || !IsWindowEnabled(target) || IsIconic(target) ||
+            IsZoomed(target) || IsHungAppWindow(target) || !ClientToScreen(hwnd, &pt)) {
+            cancel();
+            return;
+        }
+        const LONG dx = pt.x - anchor.x, dy = pt.y - anchor.y;
+        constexpr UINT flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        auto batch = BeginDeferWindowPos(2);
+        if (batch) batch = DeferWindowPos(batch, target, nullptr, startWindow.left + dx, startWindow.top + dy, 0, 0, flags);
+        if (batch) batch = DeferWindowPos(batch, hwnd, nullptr, startFrame.left + dx, startFrame.top + dy, 0, 0, flags);
+        if (!batch || !EndDeferWindowPos(batch)) cancel();
     }
     bool sync() {
         queued = false;
@@ -176,18 +231,13 @@ class Frame {
         DwmGetWindowAttribute(target, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
         if (!IsWindowVisible(target) || IsIconic(target) || cloaked || !IsWindowEnabled(target) ||
             !GetWindowTextLengthW(target) || GetPropW(target, RequestProperty)) {
-            if (GetPropW(target, RequestProperty)) {
-                if (++pendingChecks > 8 || !SetTimer(hwnd, 3, 250, nullptr)) return false;
-            }
             cancel();
             expanded = active = false;
-            KillTimer(hwnd, 1);
             ShowWindow(hwnd, SW_HIDE);
             return true;
         }
-        pendingChecks = 0;
-        KillTimer(hwnd, 3);
         if (!Eligible(target)) return false;
+        if (dragging) return true;
         RECT bounds{};
         if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))) ||
             IsRectEmpty(&bounds))
@@ -198,7 +248,6 @@ class Frame {
         Geometry next;
         if (!next.place(bounds, monitor.rcWork, scale ? scale : 96, expanded)) {
             ShowWindow(hwnd, SW_HIDE);
-            KillTimer(hwnd, 1);
             active = false;
             return true;
         }
@@ -214,13 +263,8 @@ class Frame {
         if (!EqualRect(&next.rect, &g.rect)) cancel();
         g = next;
         const bool focused = GetForegroundWindow() == target;
-        if (active != focused) {
-            active = focused;
-            // Thread-scoped foreground notifications only report acquisition.
-            // Only the active fallback checks for loss; no desktop enumeration.
-            if (active) SetTimer(hwnd, 1, 180, nullptr);
-            else { KillTimer(hwnd, 1); cancel(); }
-        }
+        if (active && !focused) cancel();
+        active = focused;
         const auto prev = GetWindow(target, GW_HWNDPREV);
         // Do not inherit the topmost band from an unrelated window.
         const auto pinned = [](HWND w) { return (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
@@ -317,14 +361,16 @@ class Frame {
             return 0;
         }
         case WM_TIMER:
-            if (wp == 1 && GetForegroundWindow() != f.target) f.queue();
-            if (wp == 3) { KillTimer(h, 3); f.queue(); }
+            // One-shot hover grace period. Never sample cursor or target state on a timer.
             if (wp == 2) {
                 KillTimer(h, 2);
-                if (f.expanded && f.pressed < 0) { f.expanded = false; f.queue(); }
+                if (f.expanded && f.pressed < 0 && !f.dragging) { f.expanded = false; f.queue(); }
             }
             return 0;
         case WM_DPICHANGED:
+            if (f.dragging) f.cancel();
+            f.queue();
+            return 0;
         case WM_DISPLAYCHANGE:
         case WM_SETTINGCHANGE:
             f.queue();
@@ -333,6 +379,10 @@ class Frame {
             if (!f.sync()) f.retire();
             return 0;
         case WM_MOUSEMOVE: {
+            if (f.dragging) {
+                f.moveDrag({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+                return 0;
+            }
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h};
             TrackMouseEvent(&track);
             KillTimer(h, 2);
@@ -371,19 +421,14 @@ class Frame {
                     PostMessageW(f.target, WM_NCLBUTTONDOWN, side, MAKELPARAM(pt.x, pt.y));
                 }
             } else if (msg == WM_LBUTTONDBLCLK) f.invoke(2);
-            else {
-                SetForegroundWindow(f.target);
-                POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-                ClientToScreen(h, &pt);
-                PostMessageW(f.target, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
-            }
+            else f.startDrag({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
             return 0;
         }
         case WM_LBUTTONUP: {
             const int i = f.pressed;
             const bool fire = i >= 0 && i == hit() && GetCapture() == h;
             f.cancel();
-            if (fire && !GetCapture()) f.invoke(i);
+            if (fire) f.invoke(i);
             return 0;
         }
         case WM_RBUTTONUP:
@@ -442,7 +487,10 @@ class Frames {
     }
     void clear() { entries.clear(); }
     bool add(HWND host, HWND w, DWORD pid) {
-        if (owns(w)) return true;
+        if (owns(w)) {
+            PostMessageW(entries.at(w)->handle(), Sync, 0, 0);
+            return true;
+        }
         remove(w);
         auto f = std::make_unique<Frame>();
         if (!f->attach(host, w, pid)) return false;

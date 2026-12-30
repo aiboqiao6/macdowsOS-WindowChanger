@@ -9,7 +9,6 @@
 
 namespace {
 HWND parentWindow{};
-constexpr UINT_PTR RestoreRetryTimer = 1;
 std::unique_ptr<styler::VisualSession> session;
 std::unique_ptr<styler::Session> direct;
 // DWM attributes belong to the HWND. Do not undo a later application write,
@@ -104,18 +103,16 @@ styler::Result RestoreAll() {
     return direct ? direct->RestoreAll() : session->RestoreAll();
 }
 bool stopping{};
-unsigned retries{};
 bool RestoreForExit() {
     RestoreAppearances();
     return direct ? direct->RestoreForExit() : session->RestoreAll().ok;
 }
-bool BeginStop(HWND window) {
-    if (stopping)
-        return false;
+bool BeginStop() {
+    if (stopping) return false;
     stopping = true;
-    // Keep bounded retries for unsuccessful delivery and DWM writes only.
-    // A failed timer must not leave the hidden helper waiting forever.
-    return RestoreForExit() || !SetTimer(window, RestoreRetryTimer, 250, nullptr);
+    // The lease-specific queued detach and owner-exit watch cover busy owners.
+    RestoreForExit();
+    return true;
 }
 LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM param, LPARAM data) {
     if (message == styler::AppearanceMessage() && !stopping)
@@ -190,15 +187,10 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM param, LPARAM data)
                 direct->StopStartup();
             return 1;
         case styler::HostCommand::Stop:
-            if (BeginStop(window))
+            if (BeginStop())
                 PostMessageW(window, WM_CLOSE, 0, 0);
             return 1;
         }
-    }
-    if (message == WM_TIMER && param == RestoreRetryTimer && stopping) {
-        if (RestoreForExit() || ++retries >= 20)
-            DestroyWindow(window);
-        return 0;
     }
     if (message == WM_DESTROY) {
         direct.reset();
@@ -210,6 +202,11 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM param, LPARAM data)
 }
 } // namespace
 int wmain(int argc, wchar_t **argv) {
+    const wchar_t *readyName = nullptr;
+    if (argc >= 5 && !wcscmp(argv[argc - 2], L"--ready")) {
+        readyName = argv[argc - 1];
+        argc -= 2;
+    }
     if ((argc != 3 && argc != 4) || wcscmp(argv[1], L"--owner") != 0)
         return 2;
     parentWindow = reinterpret_cast<HWND>(static_cast<UINT_PTR>(_wcstoui64(argv[2], nullptr, 10)));
@@ -235,7 +232,21 @@ int wmain(int argc, wchar_t **argv) {
         session = std::make_unique<styler::VisualSession>(window);
     else
         direct = std::make_unique<styler::Session>(window);
-    SetPropW(window, styler::HostParentProperty, parentWindow); // publish only after initialization
+    if (!SetPropW(window, styler::HostParentProperty, parentWindow)) {
+        DestroyWindow(window);
+        CloseHandle(parentProcess);
+        return 4;
+    }
+    if (readyName) {
+        HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName);
+        const bool published = ready && SetEvent(ready);
+        if (ready) CloseHandle(ready);
+        if (!published) {
+            DestroyWindow(window);
+            CloseHandle(parentProcess);
+            return 4;
+        }
+    }
     int exitCode = 0;
     for (;;) {
         MSG message{};
@@ -249,7 +260,7 @@ int wmain(int argc, wchar_t **argv) {
             if (wake != WAIT_OBJECT_0 + 1) {
                 if (wake == WAIT_FAILED)
                     exitCode = 5;
-                if (BeginStop(window))
+                if (BeginStop())
                     DestroyWindow(window);
                 continue;
             }

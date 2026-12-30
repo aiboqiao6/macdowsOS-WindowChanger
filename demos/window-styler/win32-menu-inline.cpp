@@ -114,7 +114,8 @@ bool FormsCommands(HWND window) {
 bool ShowingMenuFrame(HWND window) {
     const auto owner = GetPropW(window, RequestProperty);
     return owner && GetPropW(window, PendingShowProperty) == owner && !IsWindowVisible(window) &&
-           GetMenuItemCount(GetMenu(window)) > 0 && native_frame::ReservedFrameCandidate(window, true);
+           (!GetMenu(window) || GetMenuItemCount(GetMenu(window)) > 0) &&
+           native_frame::ReservedFrameCandidate(window, true);
 }
 Role WindowRole(HWND window) {
     wchar_t name[256]{};
@@ -374,13 +375,20 @@ bool ConfirmSystemButtons(HWND h, Role role) {
         return false;
     for (int part : {2, 3, 5}) {
         const auto &button = info.rgrect[part];
-        if ((role == Role::ScriptForm || role == Role::FormsBody) && part != 5 &&
+        if ((role == Role::ScriptForm || role == Role::FormsBody || role == Role::ReservedFrame) && part != 5 &&
             !(GetWindowLongW(h, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))) {
             if (!IsRectEmpty(&button) || !IsRectEmpty(&stock.rgrect[part]))
                 return false;
             continue;
         }
-        if (IsRectEmpty(&button) || !EqualRect(&button, &stock.rgrect[part]) ||
+        // DWM and USER32 can round a scaled edge in opposite directions.
+        // Only the visible native row can use this tolerance. Hit tests below
+        // still have to identify the corresponding system command.
+        const auto &expected = stock.rgrect[part];
+        const LONG tolerance = !pending && role == Role::ReservedFrame ? MulDiv(1, GetDpiForWindow(h), 96) : 0;
+        if (IsRectEmpty(&button) || IsRectEmpty(&expected) ||
+            std::abs(button.left - expected.left) > tolerance || std::abs(button.right - expected.right) > tolerance ||
+            std::abs(button.top - expected.top) > tolerance || std::abs(button.bottom - expected.bottom) > tolerance ||
             (info.rgstate[part] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)))
             return false;
         // DWM can own the input while USER32 returns HTCAPTION at the
@@ -977,7 +985,7 @@ struct Binding {
         // the XAML bridge. Keep the original client rectangle on takeover.
         const bool island = role == Role::IslandFrame && !GetMenu(root);
         const bool fixed = !(style & WS_THICKFRAME) &&
-                           (standard || dialog || fixedPanel || formsBody || fixedBody || island);
+                           (standard || dialog || fixedPanel || formsBody || fixedBody || island || role == Role::ReservedFrame);
         const bool nativeMenu = (standard || role == Role::ReportFrame) && GetMenu(root);
         const bool stock = (role == Role::ReservedFrame || role == Role::DirectPanel) &&
                            !(GetWindowLongW(root, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP);
@@ -1027,6 +1035,7 @@ struct Binding {
         const bool fixedDialog = fixed && (reportDialog || ((role == Role::Dialog || role == Role::FormDialog) &&
                                                            (ex & WS_EX_CONTROLPARENT) && !GetMenu(root)));
         nativeOrigin.Capture(root, tool || island || fixedPanel || fixedDialog || fixedForm || role == Role::Sdm ||
+                                   (fixed && stock) ||
                                    (fixed && (formsBody || fixedBody)) ||
                                    (fixed && (style & WS_MINIMIZEBOX) && !formOwner), tool);
         if (nativeOrigin.bodyRim && stockPanel && !nativeOrigin.pageBody) {
@@ -1403,6 +1412,7 @@ struct Binding {
     win32_mdi::Lights lights;
     bool rtl{}, insetZoomed{}, changing{}, stopped{}, tracking{}, publishing{};
     UINT selected{}, selectedAction{}, enabled{};
+    win32_mdi::TitleSelectionBounds selectionBounds;
     UINT_PTR ticket{};
     // USER32 posts WM_MENUCOMMAND after WM_EXITMENULOOP. The old
     // ordinal must never select a different item after a rebuild.
@@ -3126,7 +3136,7 @@ struct Binding {
         if (helpRequested || formAction || dropdown || tabChanged || navigationChanged ||
             (taskEvent && msg == TDM_NAVIGATE_PAGE) ||
             (selected && (msg == WM_THEMECHANGED || msg == WM_DPICHANGED || win32_mdi::TitlePaletteChanged(msg, w))) ||
-            (selected && win32_mdi::TitleMoveOrResize(msg, l)) ||
+            (selected && selectionBounds.Changed(root, msg, l)) ||
             (selected == first + 2 && win32_mdi::ZoomChanged(root, msg, selectedAction)) ||
             win32_mdi::TitleDismissed(msg, w, l)) {
             // Preserve pendingCommand and positionMenu. Consume a late lamp
@@ -3707,6 +3717,7 @@ struct Binding {
                     selected = cancelledLamp ? 0 : id;
                     if (PageSensitive(selected))
                         WatchPageSelection();
+                    selectionBounds.Capture(root);
                     selectedAction = Command(id);
                     if (!menus.byPosition) {
                         pendingCommand = id;

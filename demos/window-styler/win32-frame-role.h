@@ -4876,14 +4876,35 @@ inline bool PrivateCanvas(HWND h, UINT classFlags = CS_HREDRAW | CS_VREDRAW) {
 
 // This cheap prefilter never sends messages to a foreign UI thread. The
 // adapter must still verify the live command slots and the frame procedure.
+// Stock frames can be announced while their title is still hidden. Only
+// reserve a first-show inspection here. The window thread checks the live
+// title geometry, command hits and application menu before changing layout.
+inline bool PendingSystemFrame(HWND h) {
+    const DWORD style = GetWindowLongW(h, GWL_STYLE);
+    constexpr DWORD transient = WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+    if ((style & ~transient) != WS_OVERLAPPEDWINDOW || GetWindow(h, GW_OWNER) ||
+        GetWindow(h, GW_CHILD) || (GetClassLongW(h, GCL_STYLE) & CS_NOCLOSE))
+        return false;
+    const DWORD ex = GetWindowLongW(h, GWL_EXSTYLE);
+    if (ex & ~(WS_EX_WINDOWEDGE | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES | WS_EX_CONTROLPARENT))
+        return false;
+    WindowGeometryScope geometry(h);
+    RECT frame{}, client{};
+    const auto dpi = GetDpiForWindow(h);
+    return dpi && GetWindowRect(h, &frame) && GetScreenClientRect(h, client) && !IsRectEmpty(&client) &&
+           client.right - client.left >= 4 * GetSystemMetricsForDpi(SM_CXSIZE, dpi) &&
+           HasNativeCaption(style, ex, dpi, client.top - frame.top, false, GetMenu(h) != nullptr);
+}
 inline bool ReservedFrameCandidate(HWND h, bool pendingMenu = false) {
     const DWORD style = GetWindowLongW(h, GWL_STYLE);
     // Only the local menu adapter can validate an imminent first show.
     // Ordinary discovery still requires a visible frame.
-    if (pendingMenu && ((style & (WS_VISIBLE | WS_MAXIMIZE)) || !GetMenu(h) ||
+    if (pendingMenu && ((style & (WS_VISIBLE | WS_MAXIMIZE)) || (!GetMenu(h) && !PendingSystemFrame(h)) ||
                         GetWindow(h, GW_CHILD) || GetWindowThreadProcessId(h, nullptr) != GetCurrentThreadId()))
         return false;
-    const DWORD required = WS_OVERLAPPEDWINDOW | (pendingMenu ? 0 : WS_VISIBLE);
+    // The visible USER32 row can be fixed-size or offer only Close.
+    // Hidden menu preparation still requires the full original frame.
+    const DWORD required = pendingMenu ? WS_OVERLAPPEDWINDOW : WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
     if ((style & required) != required)
         return false;
     const DWORD ex = GetWindowLongW(h, GWL_EXSTYLE);
@@ -4905,9 +4926,12 @@ inline bool ReservedFrameCandidate(HWND h, bool pendingMenu = false) {
     // including when discovery runs in a differently scaled controller.
     WindowGeometryScope geometry(h);
     const bool site = !popup && ClientSiteBelowCaption(h, style, ex);
-    const DWORD allowed = required | clip | WS_MAXIMIZE | WS_POPUP | (site ? 0xffffu : 0u);
+    const DWORD allowed = required | WS_OVERLAPPEDWINDOW | clip | WS_MAXIMIZE | WS_POPUP |
+                          (pendingMenu ? 0u : WS_HSCROLL | WS_VSCROLL) | (site ? 0xffffu : 0u);
     constexpr DWORD extended = common | WS_EX_ACCEPTFILES | WS_EX_CONTROLPARENT | WS_EX_RIGHT | WS_EX_TOPMOST;
-    if ((style & ~allowed) || (!popup && (ex & ~(extended | (site ? WS_EX_NOREDIRECTIONBITMAP : 0u)))))
+    constexpr DWORD clientEdges = WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_COMPOSITED;
+    if ((style & ~allowed) || (!popup && (ex & ~(extended | (pendingMenu ? 0u : clientEdges) |
+                                               (site ? WS_EX_NOREDIRECTIONBITMAP : 0u)))))
         return false;
     TITLEBARINFO title{sizeof(title)};
     RECT client{};
@@ -4916,9 +4940,11 @@ inline bool ReservedFrameCandidate(HWND h, bool pendingMenu = false) {
         !ClientToScreen(h, &origin) || title.rcTitleBar.bottom > origin.y ||
         client.right < 4 * GetSystemMetricsForDpi(SM_CXSIZE, GetDpiForWindow(h)))
         return false;
-    for (int part : {2, 3, 5})
+    for (int part : {2, 3, 5}) {
+        if (part != 5 && !(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))) continue;
         if (title.rgstate[part] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN))
             return false;
+    }
     return true;
 }
 

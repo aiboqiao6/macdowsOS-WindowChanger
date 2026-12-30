@@ -104,19 +104,87 @@ internal static class TitleLaunch {
     }
     [DllImport("user32",CharSet=CharSet.Unicode)]
     static extern int GetClassName(IntPtr h,StringBuilder name,int size);
-    // A shared frame can expose a temporary full-width caption before its
-    // application installs the shorter title strip. Observe only this frame
-    // during the existing startup budget, before requesting consent.
+    // Subscribe before the initial lookup. Subsequent lookups require a real
+    // WinEvent. The deadline just terminates the wait, it never triggers a scan.
+    internal sealed class WindowEvents : IDisposable {
+        delegate void Callback(IntPtr hook,uint code,IntPtr h,int obj,int child,uint thread,uint time);
+        [DllImport("user32")] static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,
+            Callback callback,uint pid,uint thread,uint flags);
+        [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+        [DllImport("user32")] static extern uint MsgWaitForMultipleObjectsEx(uint count,IntPtr handles,
+            uint timeout,uint mask,uint flags);
+        [StructLayout(LayoutKind.Sequential)]
+        struct Message {
+            public IntPtr hwnd;
+            public uint id;
+            public IntPtr w,l;
+            public uint time;
+            public int x,y;
+            public uint reserved;
+        }
+        [DllImport("user32",CharSet=CharSet.Unicode)] static extern bool PeekMessage(out Message m,
+            IntPtr hwnd,uint first,uint last,uint remove);
+        [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr DispatchMessage(ref Message m);
+        [DllImport("user32")] static extern void PostQuitMessage(int code);
+        readonly List<IntPtr> hooks=new List<IntPtr>();
+        readonly Callback callback;
+        readonly IntPtr target;
+        bool changed;
+        internal WindowEvents(IntPtr frame) {
+            target=frame;
+            callback=OnEvent;
+            // CREATE, SHOW, UNCLOAKED, NAMECHANGE, RESTORE, FOREGROUND.
+            foreach(uint code in new uint[]{0x8000,0x8002,0x8018,0x800c,0x17,3})
+                Subscribe(code);
+            if (frame!=Zero) Subscribe(0x800b); // layout of this frame or its children
+        }
+        void Subscribe(uint code) {
+            var hook=SetWinEventHook(code,code,Zero,callback,0,0,2);
+            if (hook!=Zero) hooks.Add(hook);
+        }
+        void OnEvent(IntPtr hook,uint code,IntPtr h,int obj,int child,uint thread,uint time) {
+            if (changed || h==Zero || obj!=0 || child!=0) return;
+            if (target!=Zero) {
+                if (h!=target && GetAncestor(h,2)!=target) return;
+            } else if (code==0x800c && GetAncestor(h,2)!=h) return;
+            changed=true;
+        }
+        internal bool Next(long remaining) {
+            if (hooks.Count==0 || remaining<=0) return false;
+            var watch=Stopwatch.StartNew();
+            while (!changed) {
+                long left=remaining-watch.ElapsedMilliseconds;
+                if (left<=0 || MsgWaitForMultipleObjectsEx(0,Zero,(uint)left,0x4ff,4)!=0) return false;
+                Message msg;
+                while (PeekMessage(out msg,Zero,0,0,1)) {
+                    if (msg.id==0x12) { PostQuitMessage(msg.w.ToInt32()); return false; }
+                    DispatchMessage(ref msg);
+                    if (watch.ElapsedMilliseconds>=remaining) return false;
+                }
+            }
+            changed=false;
+            return true;
+        }
+        public void Dispose() {
+            foreach (var hook in hooks) UnhookWinEvent(hook);
+            hooks.Clear();
+            GC.KeepAlive(callback);
+        }
+    }
+
     internal static bool WaitForTitle(int width,int strip,long observed,long elapsed) {
         return width>0 && strip>=width && observed>=0 && observed<3200 &&
             elapsed>=0 && elapsed<8400;
     }
+    // A shared frame can expose a full-width caption before the shorter title strip.
     static void SettleFrame(IntPtr h,int id,long born,string image,long stamp,Stopwatch watch) {
         var name=new StringBuilder(128);
         if (!image.StartsWith("aumid:",StringComparison.Ordinal) || Bound(h) ||
             GetClassName(h,name,name.Capacity)==0 || name.ToString()!="ApplicationFrameWindow") return;
         long start=watch.ElapsedMilliseconds;
-        for (;;) {
+        using (var events=new WindowEvents(h))
+        do {
             Rect area,bar;
             if (Owner(h)!=id || Identity(id,null)!=born || WindowIdentity(h,id,image)!=stamp ||
                 !Candidate(h,id) || !GetClientRect(h,out area)) return;
@@ -129,8 +197,7 @@ internal static class TitleLaunch {
             if (visible==Zero || !GetWindowRect(visible,out bar)) return;
             long elapsed=watch.ElapsedMilliseconds;
             if (!WaitForTitle(area.Right-area.Left,bar.Right-bar.Left,elapsed-start,elapsed)) return;
-            Thread.Sleep(125);
-        }
+        } while (events.Next(Math.Min(3200+start,8400)-watch.ElapsedMilliseconds));
     }
     static int SettleDelay(IntPtr h) {
         var name=new StringBuilder(128);
@@ -315,10 +382,10 @@ internal static class TitleLaunch {
         // A declined startup request may be retried once, in the same
         // consent scope, only on a newly materialized row of this Form.
         var watch=Stopwatch.StartNew();
-        for (int delay=150;watch.ElapsedMilliseconds+delay<=6000;delay=Math.Min(900,delay*2)) {
+        using (var events=new WindowEvents(h))
+        do {
             long age=DateTime.UtcNow.ToFileTimeUtc()-born;
-            if (age<0 || age+delay*10000L>=90000000L) break;
-            Thread.Sleep(delay);
+            if (age<0 || age>=90000000L) break;
             if (!Candidate(h,id) || FormThread(h,id)!=thread || Identity(id,null)!=born) break;
             if (Bound(h)) return 0;
             var row=FormRow(h,thread);
@@ -329,7 +396,7 @@ internal static class TitleLaunch {
                 (body!=Zero && FormBody(h,thread,row)!=body) || DateTime.UtcNow.ToFileTimeUtc()-born>=90000000L)
                 break;
             return Request(controller,message,h,id);
-        }
+        } while (events.Next(Math.Min(6000-watch.ElapsedMilliseconds,9000-(DateTime.UtcNow.ToFileTimeUtc()-born)/10000)));
         return 7;
     }
     static int Request(IntPtr controller,uint message,IntPtr h,int id) {
@@ -356,7 +423,7 @@ internal static class TitleLaunch {
             WindowStyle=ProcessWindowStyle.Hidden
         };
     }
-    static int StartController(string path,IntPtr h,int id,long born,IntPtr dialog,out IntPtr controller) {
+    static int StartController(string path,IntPtr h,int id,long born,out IntPtr controller) {
         controller=Zero;
         var start=ControllerStart(path);
         if (start==null || startedController) return 3;
@@ -365,20 +432,12 @@ internal static class TitleLaunch {
             if (child==null) return 3;
             // The normal DWM startup snapshot can finish the request itself.
             // Limit the wait to startup. No resident timer or desktop scan.
-            var timer=Stopwatch.StartNew();
-            for (int delay=30;timer.ElapsedMilliseconds<6000;delay=Math.Min(delay*2,300)) {
-                Thread.Sleep(delay);
-                if (!Candidate(h,id) || Identity(id,null)!=born) return 2;
-                controller=FindWindow(Controller,null);
-                if (controller==Zero) {
-                    if (child.HasExited) return 3;
-                    continue;
-                }
-                if (Identity(Owner(controller),path)==0) return 4;
-                if (GetProp(controller,"Macdows.WindowChanger.Primary.v3")==Zero) continue;
-                if (Bound(h) && (dialog==Zero || Bound(dialog))) return 0;
-                if (GetProp(controller,"WindowChanger.DwmPresentation.Ready.v1")==Zero) break;
-            }
+            try { child.WaitForInputIdle(6000); }
+            catch (InvalidOperationException) {}
+            catch (Win32Exception) {}
+            if (!Candidate(h,id) || Identity(id,null)!=born) return 2;
+            controller=FindWindow(Controller,null);
+            if (controller!=Zero && Identity(Owner(controller),path)==0) return 4;
             return controller==Zero || GetProp(controller,"Macdows.WindowChanger.Primary.v3")==Zero ? 3 : 0;
         }
     }
@@ -389,7 +448,7 @@ internal static class TitleLaunch {
         if (controller==Zero) {
             // Internal consent retries are identity-only and never start a process.
             if (retry && !publicGroup) return 3;
-            int code=StartController(path,h,id,born,dialog,out controller);
+            int code=StartController(path,h,id,born,out controller);
             if (code!=0) return code;
         }
         if (Identity(Owner(controller),path)==0) return 4;
@@ -1031,8 +1090,8 @@ internal static class TitleLaunch {
             // A short-lived splash may stay up past the first DWM flush.
             // Apply handles a late title on the same Form. After that only try a replacement HWND.
             var declined = new System.Collections.Generic.HashSet<IntPtr>();
-            for (int delay=150;watch.ElapsedMilliseconds<9000;delay=Math.Min(delay*2,1200)) {
-                Thread.Sleep(delay);
+            using (var events=new WindowEvents(Zero))
+            do {
                 var restored=new Dictionary<IntPtr,long>();
                 var h=ResolveFrame(image,old,since,requireNew,before,restored);
                 if (h==Zero && allowWizard) {
@@ -1098,7 +1157,7 @@ internal static class TitleLaunch {
                     declined.Add(h);
                     continue;
                 }
-            }
+            } while (events.Next(9000-watch.ElapsedMilliseconds));
             if (declined.Count!=0) return 7;
         }
         return 2;
